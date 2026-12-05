@@ -77,6 +77,14 @@ fn answer(root: &Path, method: &str, params: &Value) -> Value {
             "hoverProvider": true,
             "completionProvider": { "triggerCharacters": [":"], "resolveProvider": true },
             "executeCommandProvider": { "commands": ["fix"] },
+            "workspace": { "fileOperations": {
+                "willRename": { "filters": [{ "pattern": { "glob": "**/*.rs", "matches": "file" } }] },
+                "didRename": { "filters": [{ "pattern": { "glob": "**/*.rs", "matches": "file" } }] },
+            } },
+        } }),
+        // Moving shapes.rs renames the module that declares it.
+        "workspace/willRenameFiles" => json!({ "changes": {
+            main.clone(): [edit(0, 4, 0, 10, "geometry")],
         } }),
         // Every name resolves to `area`'s declaration.
         "textDocument/definition" => json!([location(&shapes, 0, 7, 11)]),
@@ -926,4 +934,63 @@ fn replace_in_files_does_one_match_then_all_open_or_not(cx: &mut TestAppContext)
     });
     let saved = std::fs::read_to_string(s.root.join("src/main.rs")).unwrap();
     assert!(saved.contains("area"), "the open file is left unsaved");
+}
+
+#[gpui::test]
+fn moving_files_asks_the_server_for_the_edits_and_tells_it_after(cx: &mut TestAppContext) {
+    let (_dir, mut s) = setup(cx);
+    s.open("src/main.rs", 0, 0);
+    let servers =
+        s.cx.update(|_, cx| s.workspace.read(cx).language_servers().clone());
+    let rename = vec![(s.root.join("src/shapes.rs"), s.root.join("src/geometry.rs"))];
+    let other = vec![(s.root.join("Cargo.toml"), s.root.join("src/Cargo.toml"))];
+    let (updaters, none) = s.cx.update(|_, cx| {
+        let servers = servers.read(cx);
+        (
+            servers.reference_updaters(&rename),
+            servers.reference_updaters(&other),
+        )
+    });
+    assert_eq!(updaters, ["rust-analyzer"]);
+    assert!(none.is_empty(), "the server only asked about Rust files");
+
+    let task =
+        s.cx.update(|_, cx| servers.read(cx).will_rename_files(&rename, cx));
+    let edits = gleipnir_test_support::resolve(s.cx, task).unwrap();
+    assert_eq!(edits.len(), 1);
+    let main = path_to_uri(&s.root.join("src/main.rs"));
+    let (uri, main_edits) = edits[0].changes.iter().flatten().next().unwrap();
+    assert_eq!((uri, main_edits[0].new_text.as_str()), (&main, "geometry"));
+
+    s.cx.update(|_, cx| servers.read(cx).did_rename_files(&rename));
+    let count = requests_counter(&s);
+    run_until(s.cx, |_| count("workspace/didRenameFiles") == 1);
+}
+
+#[gpui::test]
+fn a_moved_open_file_is_reopened_under_its_new_name(cx: &mut TestAppContext) {
+    let (_dir, mut s) = setup(cx);
+    s.open("src/shapes.rs", 0, 0);
+    let count = requests_counter(&s);
+    run_until(s.cx, |_| count("textDocument/didOpen") >= 1);
+    let opened_before = count("textDocument/didOpen");
+    let store = s.cx.update(|_, cx| s.workspace.read(cx).store().clone());
+    let (from, to) = (s.root.join("src/shapes.rs"), s.root.join("src/geometry.rs"));
+    std::fs::rename(&from, &to).unwrap();
+    s.cx.update(|_, cx| store.update(cx, |store, cx| store.paths_moved(&from, &to, cx)));
+    run_until(s.cx, |_| count("textDocument/didClose") >= 1);
+    run_until(s.cx, |_| count("textDocument/didOpen") > opened_before);
+}
+
+/// Counts what the fake was sent, without borrowing the setup.
+fn requests_counter(s: &Setup) -> impl Fn(&str) -> usize + use<> {
+    let log = s.log.clone();
+    move |method| {
+        log.lock()
+            .unwrap()
+            .methods
+            .iter()
+            .filter(|m| *m == method)
+            .count()
+    }
 }

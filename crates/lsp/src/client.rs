@@ -478,6 +478,12 @@ pub fn client_capabilities() -> ClientCapabilities {
             }),
             configuration: Some(true),
             workspace_folders: Some(true),
+            // Moving files in the project tree asks servers how references change.
+            file_operations: Some(WorkspaceFileOperationsClientCapabilities {
+                will_rename: Some(true),
+                did_rename: Some(true),
+                ..Default::default()
+            }),
             symbol: Some(WorkspaceSymbolClientCapabilities::default()),
             // We report changes made outside the editor, but for every file rather than the
             // patterns a server registers, so servers that can watch for themselves still do.

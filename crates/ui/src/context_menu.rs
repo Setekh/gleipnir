@@ -29,6 +29,8 @@ type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 struct MenuItem {
     label: SharedString,
     hint: Option<SharedString>,
+    /// For an option turned on or off, whether it's on, shown with a check.
+    checked: Option<bool>,
     handler: MenuHandler,
 }
 
@@ -61,9 +63,38 @@ impl ContextMenu {
         self.entries.push(MenuEntry::Item(MenuItem {
             label: label.into(),
             hint,
+            checked: None,
             handler: Rc::new(handler),
         }));
         self
+    }
+
+    /// An option that's on or off, shown with a check when it's on. Choosing it runs `handler`,
+    /// which is what turns it over.
+    pub fn toggle(
+        mut self,
+        label: impl Into<SharedString>,
+        checked: bool,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.entries.push(MenuEntry::Item(MenuItem {
+            label: label.into(),
+            hint: None,
+            checked: Some(checked),
+            handler: Rc::new(handler),
+        }));
+        self
+    }
+
+    /// Which toggles are on, by label, for tests and the driver.
+    pub fn checked_labels(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item(item) if item.checked == Some(true) => Some(item.label.to_string()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// What each item says, in order, for tests and the driver.
@@ -129,6 +160,10 @@ impl Render for ContextMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
         let highlighted = self.highlighted;
+        let has_toggles = self.entries.iter().any(|e| match e {
+            MenuEntry::Item(item) => item.checked.is_some(),
+            MenuEntry::Separator => false,
+        });
         let rows = self
             .entries
             .iter()
@@ -164,7 +199,28 @@ impl Render for ContextMenu {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.activate(index, window, cx);
                     }))
-                    .child(item.label.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.))
+                            // A column for checks, so labels line up whether or not they have one.
+                            .when(has_toggles, |label| {
+                                label.child(div().w(px(14.)).flex_none().when(
+                                    item.checked == Some(true),
+                                    |column| {
+                                        column.child(
+                                            gpui::svg()
+                                                .path(crate::Icon::Check.path())
+                                                .size(px(14.))
+                                                .text_color(theme.accent),
+                                        )
+                                    },
+                                ))
+                            })
+                            .child(item.label.clone()),
+                    )
                     .children(item.hint.clone().map(|hint| {
                         div()
                             .text_color(theme.text_muted)

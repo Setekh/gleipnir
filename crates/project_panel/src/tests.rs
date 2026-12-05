@@ -700,3 +700,360 @@ fn the_target_button_shows_the_open_file_in_the_tree(cx: &mut TestAppContext) {
         "the open file is scrolled into view"
     );
 }
+
+impl Setup<'_> {
+    fn options(&mut self) -> ViewOptions {
+        self.cx.update(|_, cx| self.panel.read(cx).view_options())
+    }
+
+    fn set_options(&mut self, options: ViewOptions) {
+        let panel = self.panel.clone();
+        self.cx
+            .update(|_, cx| panel.update(cx, |p, cx| p.set_view_options(options, cx)));
+        self.settle();
+    }
+
+    fn menu(&mut self) -> (Vec<String>, Vec<String>) {
+        self.cx.update(|_, cx| {
+            self.panel
+                .read(cx)
+                .open_menu()
+                .map(|menu| (menu.read(cx).labels(), menu.read(cx).checked_labels()))
+                .unwrap_or_default()
+        })
+    }
+
+    fn move_dialog(&mut self) -> Option<Entity<MoveDialog>> {
+        let workspace = self.workspace.clone();
+        self.cx
+            .update(|_, cx| workspace.read(cx).active_modal::<MoveDialog>())
+    }
+}
+
+#[gpui::test]
+fn view_options_hide_and_sort_what_the_tree_shows(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[
+        (".env", ""),
+        ("build/out.o", ""),
+        ("main.odin", ""),
+        ("src/app.odin", ""),
+        (".gitignore", "build/\n"),
+    ]);
+    let mut s = setup(&root, cx);
+    let name = root.file_name().unwrap().to_string_lossy().to_string();
+    assert_eq!(s.options(), ViewOptions::default());
+    assert_eq!(
+        s.rows()[1..],
+        ["  build", "  src", "  .env", "  .gitignore", "  main.odin"]
+    );
+
+    let defaults = ViewOptions::default();
+    s.set_options(ViewOptions {
+        folders_on_top: false,
+        ..defaults
+    });
+    assert_eq!(
+        s.rows()[1..],
+        ["  .env", "  .gitignore", "  build", "  main.odin", "  src"]
+    );
+    s.set_options(ViewOptions {
+        show_hidden: false,
+        show_ignored: false,
+        ..defaults
+    });
+    assert_eq!(s.rows(), [name, "  src".into(), "  main.odin".into()]);
+
+    // The options are kept with the project.
+    let saved = s.cx.update(|_, cx| s.panel.read(cx).save_state(cx));
+    assert_eq!(saved["options"]["show_hidden"], false);
+}
+
+#[gpui::test]
+fn only_changed_files_shows_what_git_says_changed_and_opens_its_folders(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[
+        ("clean.rs", "same"),
+        ("deep/inner/tracked.rs", "1"),
+        ("other/clean.rs", "same"),
+    ]);
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "T"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    fs::write(root.join("deep/inner/tracked.rs"), "2").unwrap();
+
+    let mut s = setup(&root, cx);
+    let panel = s.panel.clone();
+    run_until(s.cx, |cx| {
+        let state = cx.update(|_, cx| panel.read(cx).debug_state(cx));
+        // Folders report what's changed inside them, and only shown rows are listed.
+        state["git"]["deep"] == "Modified"
+    });
+    s.set_options(ViewOptions {
+        only_changed: true,
+        ..ViewOptions::default()
+    });
+    s.wait_for_rows(|rows| rows.len() == 4);
+    assert_eq!(s.rows()[1..], ["  deep", "    inner", "      tracked.rs"]);
+}
+
+#[gpui::test]
+fn the_options_button_offers_the_view_options_with_their_state(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[(".env", ""), ("a.rs", "")]);
+    let mut s = setup(&root, cx);
+    let button =
+        s.cx.debug_bounds("project-options")
+            .expect("the options button");
+    s.cx.simulate_click(button.center(), Modifiers::none());
+    let (labels, checked) = s.menu();
+    assert_eq!(
+        labels,
+        [
+            "Folders on Top",
+            "Show Hidden Files",
+            "Show Ignored Files",
+            "Only Changed Files"
+        ]
+    );
+    assert_eq!(
+        checked,
+        ["Folders on Top", "Show Hidden Files", "Show Ignored Files"]
+    );
+    // The second item: Show Hidden Files.
+    s.keys("down down enter");
+    s.wait_for_rows(|rows| rows.len() == 2);
+    assert!(!s.options().show_hidden);
+}
+
+#[gpui::test]
+fn new_offers_a_file_or_a_folder(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[("a.rs", "")]);
+    let mut s = setup(&root, cx);
+    s.focus_panel();
+    s.cx.dispatch_action(New);
+    assert_eq!(s.menu().0, ["File", "Folder"]);
+    s.keys("down down enter");
+    assert_eq!(s.debug()["editing"], true);
+    s.cx.simulate_input("src");
+    s.keys("enter");
+    s.wait_for_rows(|rows| rows.iter().any(|r| r == "  src"));
+    assert!(root.join("src").is_dir(), "a folder, not a file");
+}
+
+#[gpui::test]
+fn dropping_onto_a_folder_asks_before_moving(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[("main.odin", "x"), ("src/", "")]);
+    let mut s = setup(&root, cx);
+    let (from, onto) = (root.join("main.odin"), root.join("src"));
+    s.cx.update(|window, cx| {
+        s.panel.update(cx, |p, cx| {
+            p.request_move(vec![from.clone()], &onto, window, cx)
+        })
+    });
+    let dialog = s.move_dialog().expect("the Move dialog");
+    let (question, can_update) = s.cx.update(|_, cx| {
+        let dialog = dialog.read(cx);
+        (dialog.question(), dialog.can_update_references())
+    });
+    assert_eq!(question, "Move file main.odin to src");
+    // No language server runs here, so there's nothing to update.
+    assert!(!can_update);
+    assert!(from.is_file(), "nothing moves before it's confirmed");
+
+    s.cx.simulate_keystrokes("enter");
+    s.wait_for_rows(|rows| rows.iter().any(|r| r == "    main.odin"));
+    assert!(root.join("src/main.odin").is_file());
+    assert!(s.move_dialog().is_none());
+}
+
+#[gpui::test]
+fn cancelling_the_move_leaves_everything_where_it_was(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[("main.odin", "x"), ("src/", "")]);
+    let mut s = setup(&root, cx);
+    let (from, onto) = (root.join("main.odin"), root.join("src"));
+    s.cx.update(|window, cx| {
+        s.panel.update(cx, |p, cx| {
+            p.request_move(vec![from.clone()], &onto, window, cx)
+        })
+    });
+    assert!(s.move_dialog().is_some());
+    s.cx.simulate_keystrokes("escape");
+    assert!(s.move_dialog().is_none());
+    assert!(from.is_file());
+    assert!(!root.join("src/main.odin").exists());
+}
+
+#[gpui::test]
+fn dropping_into_the_folder_it_is_already_in_asks_nothing(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[("src/a.odin", "")]);
+    let mut s = setup(&root, cx);
+    let (from, onto) = (root.join("src/a.odin"), root.join("src"));
+    s.cx.update(|window, cx| {
+        s.panel.update(cx, |p, cx| {
+            p.request_move(vec![from.clone()], &onto, window, cx)
+        })
+    });
+    assert!(s.move_dialog().is_none());
+}
+
+/// A TypeScript server that, asked about moving `util.ts`, gives the edit to `app.ts`'s import,
+/// and records what it's told.
+fn renaming_server(root: PathBuf, methods: Arc<Mutex<Vec<String>>>) -> gleipnir_core::Launcher {
+    use gleipnir_lsp::{LanguageServer, path_to_uri, read_message, write_message};
+    use serde_json::{Value, json};
+    std::rc::Rc::new(move |_, _, _| {
+        let (client_read, server_write) = std::io::pipe()?;
+        let (server_read, client_write) = std::io::pipe()?;
+        let (root, methods) = (root.clone(), methods.clone());
+        std::thread::spawn(move || {
+            let mut reader = std::io::BufReader::new(server_read);
+            let mut writer = server_write;
+            while let Ok(Some(message)) = read_message(&mut reader) {
+                let Some(method) = message["method"].as_str() else {
+                    continue;
+                };
+                methods.lock().unwrap().push(method.to_string());
+                let result = match method {
+                    "initialize" => json!({ "capabilities": { "textDocumentSync": 1,
+                        "workspace": { "fileOperations": {
+                            "willRename": { "filters": [{ "pattern": { "glob": "**/*.ts" } }] },
+                            "didRename": { "filters": [{ "pattern": { "glob": "**/*.ts" } }] },
+                        } } } }),
+                    "workspace/willRenameFiles" => {
+                        let app = path_to_uri(&root.join("app.ts")).as_str().to_string();
+                        let range = json!({ "start": { "line": 0, "character": 19 },
+                            "end": { "line": 0, "character": 25 } });
+                        json!({ "changes": { app: [{ "range": range, "newText": "./lib/util" }] } })
+                    }
+                    _ => Value::Null,
+                };
+                if message.get("id").is_some() {
+                    let reply = json!({ "jsonrpc": "2.0", "id": message["id"], "result": result });
+                    write_message(&mut writer, &reply).ok();
+                }
+            }
+        });
+        Ok(LanguageServer::from_streams(
+            "fake",
+            client_read,
+            client_write,
+            None::<std::io::Empty>,
+        ))
+    })
+}
+
+#[gpui::test]
+fn moving_with_update_references_applies_the_servers_edits_first(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[
+        ("app.ts", "import { u } from \"./util\";\n"),
+        ("util.ts", "export const u = 1;\n"),
+        ("lib/", ""),
+    ]);
+    let mut s = setup(&root, cx);
+    let methods = Arc::new(Mutex::new(Vec::new()));
+    let workspace = s.workspace.clone();
+    let launcher = renaming_server(root.clone(), methods.clone());
+    let servers = s.cx.update(|_, cx| {
+        workspace.update(cx, |w, cx| {
+            let toolchains = w.toolchains().clone();
+            let servers = cx.new(|cx| {
+                gleipnir_core::LanguageServers::with_launcher(
+                    Some(root.clone()),
+                    toolchains,
+                    launcher,
+                    cx,
+                )
+            });
+            w.set_language_servers(servers.clone());
+            servers
+        })
+    });
+    let path = root.join("util.ts");
+    let task =
+        s.cx.update(|window, cx| workspace.update(cx, |w, cx| w.open_path(path, window, cx)));
+    let editor = resolve(s.cx, task).unwrap();
+    s.cx.update(|_, cx| {
+        let buffer = editor.read(cx).buffer().clone();
+        servers.update(cx, |servers, cx| servers.register_buffer(&buffer, cx));
+    });
+    run_until(s.cx, |cx| {
+        cx.update(|_, cx| {
+            matches!(
+                servers.read(cx).status("typescript"),
+                Some(gleipnir_core::ServerStatus::Running { .. })
+            )
+        })
+    });
+
+    let (from, onto) = (root.join("util.ts"), root.join("lib"));
+    s.cx.update(|window, cx| {
+        s.panel.update(cx, |p, cx| {
+            p.request_move(vec![from.clone()], &onto, window, cx)
+        })
+    });
+    let dialog = s.move_dialog().expect("the Move dialog");
+    assert!(s.cx.update(|_, cx| dialog.read(cx).updates_references()));
+    s.cx.simulate_keystrokes("enter");
+
+    run_until(s.cx, |_| root.join("lib/util.ts").is_file());
+    run_until(s.cx, |_| {
+        fs::read_to_string(root.join("app.ts")).unwrap() == "import { u } from \"./lib/util\";\n"
+    });
+    let methods = methods.clone();
+    run_until(s.cx, |_| {
+        methods
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m == "workspace/didRenameFiles")
+    });
+    // The open file went with it.
+    let open =
+        s.cx.update(|_, cx| workspace.read(cx).editor_state(cx).unwrap().path);
+    assert_eq!(open, Some(root.join("lib/util.ts").display().to_string()));
+}
+
+#[gpui::test]
+fn dragging_a_row_onto_a_folder_opens_the_move_dialog(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[("main.odin", "x"), ("src/", "")]);
+    let mut s = setup(&root, cx);
+    s.rows();
+    let from = s.cx.debug_bounds("row-main.odin").expect("main.odin's row");
+    let onto = s.cx.debug_bounds("row-src").expect("src's row");
+    s.cx.simulate_mouse_down(from.center(), MouseButton::Left, Modifiers::none());
+    s.cx.simulate_mouse_move(
+        gpui::point(from.center().x, from.center().y + px(4.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    s.cx.simulate_mouse_move(onto.center(), MouseButton::Left, Modifiers::none());
+    s.cx.simulate_mouse_up(onto.center(), MouseButton::Left, Modifiers::none());
+    let dialog = s.move_dialog().expect("the Move dialog");
+    let question = s.cx.update(|_, cx| dialog.read(cx).question());
+    assert_eq!(question, "Move file main.odin to src");
+}
+
+#[gpui::test]
+fn dropping_onto_a_file_in_the_same_folder_says_why_nothing_moved(cx: &mut TestAppContext) {
+    // As when `src` was made with New File rather than New Folder.
+    let (_dir, root) = project(&[("main.odin", "x"), ("src", "")]);
+    let mut s = setup(&root, cx);
+    let (from, onto) = (root.join("main.odin"), root.join("src"));
+    s.cx.update(|window, cx| {
+        s.panel.update(cx, |p, cx| {
+            p.request_move(vec![from.clone()], &onto, window, cx)
+        })
+    });
+    s.cx.run_until_parked();
+    assert!(s.move_dialog().is_none());
+    let workspace = s.workspace.clone();
+    let message =
+        s.cx.update(|window, cx| workspace.read(cx).snapshot(window, cx).message);
+    let folder = root.file_name().unwrap().to_string_lossy();
+    assert_eq!(
+        message,
+        Some(format!(
+            "src is a file, so main.odin would go into its folder, {folder}, where it already is"
+        ))
+    );
+}
