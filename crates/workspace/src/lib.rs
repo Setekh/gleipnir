@@ -1,5 +1,6 @@
 //! The window around the editors: split panes, tabs, docked panels and the status bar.
 
+mod about;
 mod actions_list;
 pub mod dock;
 pub mod image_view;
@@ -10,6 +11,7 @@ mod pane_tree;
 pub mod persistence;
 mod workspace;
 
+pub use about::{AboutDialog, about_lines, version_string};
 pub use actions_list::{ActionInfo, humanize_action_name, list_actions};
 pub use dock::{DockPosition, Panel, PanelHandle};
 pub use image_view::{ImageView, is_image};

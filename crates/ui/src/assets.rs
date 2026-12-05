@@ -45,6 +45,8 @@ pub enum Icon {
     WindowMaximize,
     WindowRestore,
     WindowClose,
+    Check,
+    Filter,
 }
 
 impl Icon {
@@ -88,11 +90,21 @@ impl Icon {
             Self::WindowMaximize => "icons/window-maximize.svg",
             Self::WindowRestore => "icons/window-restore.svg",
             Self::WindowClose => "icons/window-close.svg",
+            Self::Check => "icons/check.svg",
+            Self::Filter => "icons/filter.svg",
         }
     }
 }
 
 const FILES: &[(&str, &[u8])] = &[
+    (
+        "icons/check.svg",
+        include_bytes!("../assets/icons/check.svg"),
+    ),
+    (
+        "icons/filter.svg",
+        include_bytes!("../assets/icons/filter.svg"),
+    ),
     (
         "icons/window-minimize.svg",
         include_bytes!("../assets/icons/window-minimize.svg"),

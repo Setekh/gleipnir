@@ -3,21 +3,23 @@
 use anyhow::Result;
 use gleipnir_core::{BufferStore, Project, ProjectEvent};
 use gleipnir_index::{
-    DirEntry, EntryKind, FileTree, GitState, GitStatus, Row, fs_ops, read_directory,
+    DirEntry, EntryKind, FileTree, GitState, GitStatus, Row, ViewOptions, fs_ops, read_directory,
 };
 use gleipnir_ui::{
     ContextMenu, FileIcon, Icon, ListNav, MenuDismissed, TextInput, Theme, file_icon,
 };
 use gleipnir_workspace::{DockPosition, FocusEditor, OpenFolder, Panel, Workspace, WorkspaceEvent};
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
-    Focusable, KeyBinding, KeyContext, MouseButton, MouseDownEvent, Pixels, Point, PromptLevel,
-    Render, SharedString, Subscription, WeakEntity, Window, actions, anchored, deferred, div,
-    prelude::*, px, svg, uniform_list,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Entity,
+    FocusHandle, Focusable, KeyBinding, KeyContext, MouseButton, MouseDownEvent, Pixels, Point,
+    PromptLevel, Render, SharedString, Subscription, WeakEntity, Window, actions, anchored, canvas,
+    deferred, div, prelude::*, px, svg, uniform_list,
 };
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 actions!(
@@ -31,8 +33,12 @@ actions!(
         ExpandOrDescend,
         CollapseOrAscend,
         Open,
+        /// IntelliJ's New: a choice of what to make, at the selected row.
+        New,
         NewFile,
         NewFolder,
+        /// The tree's view options: sorting, and what's shown.
+        ViewOptionsMenu,
         Rename,
         Delete,
         CopyPath,
@@ -53,7 +59,11 @@ const PANEL_ID: &str = "project";
 const ROW_HEIGHT: f32 = 24.;
 const INDENT: f32 = 14.;
 
+mod move_dialog;
+pub use move_dialog::MoveDialog;
+
 pub fn bind_keys(cx: &mut App) {
+    move_dialog::bind_keys(cx);
     let browsing = Some("ProjectPanel && !editing");
     let editing = Some("ProjectPanel && editing");
     cx.bind_keys([
@@ -89,7 +99,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-1", Toggle, None),
         KeyBinding::new("alt-f1", RevealActiveFile, None),
         KeyBinding::new("cmd-backspace", Delete, browsing),
-        KeyBinding::new("cmd-n", NewFile, browsing),
+        KeyBinding::new("cmd-n", New, browsing),
         KeyBinding::new("cmd-shift-n", NewFolder, browsing),
         KeyBinding::new("cmd-shift-c", CopyPath, browsing),
     ]);
@@ -97,7 +107,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("alt-1", Toggle, None),
         KeyBinding::new("alt-f1", RevealActiveFile, None),
-        KeyBinding::new("alt-insert", NewFile, browsing),
+        KeyBinding::new("alt-insert", New, browsing),
         KeyBinding::new("ctrl-alt-insert", NewFolder, browsing),
         KeyBinding::new("ctrl-shift-c", CopyPath, browsing),
     ]);
@@ -154,10 +164,11 @@ enum DisplayRow {
     NewEntry { depth: usize },
 }
 
-/// The payload while dragging a row, to move it into another folder.
+/// The payload while dragging a row, to move it into another folder: the row, or the whole
+/// selection when the row is part of it.
 #[derive(Clone)]
 struct DraggedEntry {
-    path: PathBuf,
+    paths: Vec<PathBuf>,
     name: SharedString,
 }
 
@@ -186,6 +197,8 @@ struct SavedPanel {
     /// Relative to the root, so a project can move without losing this.
     expanded: Vec<PathBuf>,
     selected: Option<PathBuf>,
+    #[serde(default)]
+    options: ViewOptions,
 }
 
 /// Moves a path to the Trash. Replaceable so tests don't fill the real one.
@@ -211,6 +224,10 @@ pub struct ProjectPanel {
     project: Option<Entity<Project>>,
     edit: Option<InlineEdit>,
     menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
+    options: ViewOptions,
+    /// Where the selected row and the options button were last drawn, for menus to open beside.
+    selected_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    options_button_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     trash: TrashFn,
     _subscriptions: Vec<Subscription>,
 }
@@ -241,7 +258,7 @@ impl ProjectPanel {
         if let Some(project) = &project {
             subscriptions.push(cx.subscribe(project, |this, _, event, cx| match event {
                 ProjectEvent::FilesChanged(paths) => this.files_changed(paths, cx),
-                ProjectEvent::GitStatusChanged => cx.notify(),
+                ProjectEvent::GitStatusChanged => this.git_changed(cx),
                 ProjectEvent::FileListChanged | ProjectEvent::SymbolsChanged => {}
             }));
         }
@@ -261,6 +278,9 @@ impl ProjectPanel {
             project,
             edit: None,
             menu: None,
+            options: ViewOptions::default(),
+            selected_bounds: Rc::default(),
+            options_button_bounds: Rc::default(),
             trash: Arc::new(fs_ops::move_to_trash),
             _subscriptions: subscriptions,
         };
@@ -489,9 +509,48 @@ impl ProjectPanel {
             .unwrap_or_default()
     }
 
+    pub fn view_options(&self) -> ViewOptions {
+        self.options
+    }
+
+    /// Changes how the tree is shown. Showing only changes opens the folders leading to them.
+    pub fn set_view_options(&mut self, options: ViewOptions, cx: &mut Context<Self>) {
+        self.options = options;
+        if options.only_changed {
+            self.expand_changes(cx);
+        }
+        self.refresh_rows(cx);
+        self.load_pending(cx);
+        self.save_soon(cx);
+    }
+
+    fn expand_changes(&mut self, cx: &mut Context<Self>) {
+        let git = self.git_status(cx);
+        if let Some(tree) = &mut self.tree {
+            for path in git.paths() {
+                tree.expand_to(path);
+            }
+        }
+    }
+
+    fn git_changed(&mut self, cx: &mut Context<Self>) {
+        if self.options.only_changed {
+            self.expand_changes(cx);
+            self.refresh_rows(cx);
+            self.load_pending(cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     /// Rebuilds the visible list, keeping the selection on the same path.
     fn refresh_rows(&mut self, cx: &mut Context<Self>) {
-        self.rows = self.tree.as_ref().map_or_else(Vec::new, FileTree::rows);
+        let git = self.git_status(cx);
+        let changed = |path: &Path| git.state(path).is_some();
+        self.rows = self
+            .tree
+            .as_ref()
+            .map_or_else(Vec::new, |tree| tree.rows_with(&self.options, &changed));
 
         // A pending reveal completes as soon as its target is visible.
         let mut revealed = false;
@@ -686,6 +745,12 @@ impl ProjectPanel {
         });
     }
 
+    fn show_message(&self, message: String, cx: &mut Context<Self>) {
+        if let Some(workspace) = self.workspace.upgrade() {
+            cx.defer(move |cx| workspace.update(cx, |w, cx| w.show_message(message, cx)));
+        }
+    }
+
     fn show_error(&self, message: String, cx: &mut Context<Self>) {
         if let Some(workspace) = self.workspace.upgrade() {
             cx.defer(move |cx| workspace.update(cx, |w, cx| w.show_error(message, cx)));
@@ -830,8 +895,146 @@ impl ProjectPanel {
         self.refresh_git(cx);
     }
 
-    /// Moves an entry into a folder, as a drag and drop does. Dropping on a file means its folder.
-    pub fn move_entry(&mut self, from: &Path, onto: &Path, cx: &mut Context<Self>) {
+    /// Asks, as IntelliJ's Move does, before moving what was dropped into a folder, and offers to
+    /// have the language servers update what refers to it. Dropping on a file means its folder.
+    pub fn request_move(
+        &mut self,
+        paths: Vec<PathBuf>,
+        onto: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = if onto.is_dir() {
+            onto.to_path_buf()
+        } else {
+            onto.parent().unwrap_or(onto).to_path_buf()
+        };
+        // Folders inside others being moved go with them, and what's already there stays.
+        let renames: Vec<(PathBuf, PathBuf)> = paths
+            .iter()
+            .filter(|path| {
+                !paths
+                    .iter()
+                    .any(|other| other != *path && path.starts_with(other))
+            })
+            .filter(|path| path.parent() != Some(dir.as_path()))
+            .filter_map(|path| Some((path.clone(), dir.join(path.file_name()?))))
+            .collect();
+        if renames.is_empty() {
+            // Say why, as dropping onto a file means its folder, which is easily missed.
+            let names: Vec<String> = paths
+                .iter()
+                .filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
+                .collect();
+            let what = match names.as_slice() {
+                [one] => one.clone(),
+                many => format!("{} items", many.len()),
+            };
+            let folder = dir.file_name().unwrap_or_default().to_string_lossy();
+            let message = if onto.is_dir() {
+                format!("{what} is already in {folder}")
+            } else {
+                let file = onto.file_name().unwrap_or_default().to_string_lossy();
+                format!(
+                    "{file} is a file, so {what} would go into its folder, {folder}, where it already is"
+                )
+            };
+            return self.show_message(message, cx);
+        }
+        if let Some((from, _)) = renames.iter().find(|(from, _)| dir.starts_with(from)) {
+            let name = from.file_name().unwrap_or_default().to_string_lossy();
+            return self.show_error(format!("Can't move {name} into itself"), cx);
+        }
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        let updaters = workspace
+            .read(cx)
+            .language_servers()
+            .read(cx)
+            .reference_updaters(&renames);
+        let root = self.tree.as_ref().map(|t| t.root().to_path_buf());
+        let panel = cx.weak_entity();
+        let dialog_renames = renames.clone();
+        workspace.update(cx, |workspace, cx| {
+            workspace.toggle_modal(window, cx, move |_, cx| {
+                MoveDialog::new(
+                    dialog_renames,
+                    &dir,
+                    root.as_deref(),
+                    updaters,
+                    move |update, _, cx| {
+                        panel
+                            .update(cx, |panel, cx| panel.perform_move(renames, update, cx))
+                            .ok();
+                    },
+                    cx,
+                )
+            });
+        });
+    }
+
+    /// Moves entries, first applying the edits the language servers give to keep references to
+    /// them right, if asked to, and telling the servers once they've moved.
+    fn perform_move(
+        &mut self,
+        renames: Vec<(PathBuf, PathBuf)>,
+        update_references: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        let servers = workspace.read(cx).language_servers().clone();
+        let edits = if update_references {
+            servers.read(cx).will_rename_files(&renames, cx)
+        } else {
+            gpui::Task::ready(Ok(Vec::new()))
+        };
+        cx.spawn(async move |this, cx| {
+            let edits = match edits.await {
+                Ok(edits) => edits,
+                Err(error) => {
+                    this.update(cx, |this, cx| this.show_error(format!("{error:#}"), cx))
+                        .ok();
+                    return;
+                }
+            };
+            for edit in edits {
+                let applied = workspace.update(cx, |workspace, cx| {
+                    gleipnir_code_nav::apply_workspace_edit(workspace, edit, cx)
+                });
+                if let Err(error) = applied.await {
+                    let message =
+                        format!("Couldn't update references, so nothing moved: {error:#}");
+                    this.update(cx, |this, cx| this.show_error(message, cx))
+                        .ok();
+                    return;
+                }
+            }
+            this.update(cx, |this, cx| {
+                let moved: Vec<(PathBuf, PathBuf)> = renames
+                    .iter()
+                    .filter_map(|(from, to)| {
+                        let dir = to.parent()?;
+                        this.move_entry(from, dir, cx).map(|to| (from.clone(), to))
+                    })
+                    .collect();
+                servers.read(cx).did_rename_files(&moved);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Moves an entry into a folder at once, with nothing asked or updated. Dropping on a file
+    /// means its folder. Returns where it went.
+    pub fn move_entry(
+        &mut self,
+        from: &Path,
+        onto: &Path,
+        cx: &mut Context<Self>,
+    ) -> Option<PathBuf> {
         let dir = if onto.is_dir() {
             onto
         } else {
@@ -845,9 +1048,13 @@ impl ProjectPanel {
                     self.reload_dir(parent, cx);
                 }
                 self.after_change(&to, cx);
+                Some(to)
             }
-            Ok(_) => {}
-            Err(error) => self.show_error(format!("{error:#}"), cx),
+            Ok(_) => None,
+            Err(error) => {
+                self.show_error(format!("{error:#}"), cx);
+                None
+            }
         }
     }
 
@@ -1056,6 +1263,16 @@ impl ProjectPanel {
                     item(Box::new(RevealInSystem), panel.clone()),
                 )
         });
+        self.show_menu(menu, position, window, cx);
+    }
+
+    fn show_menu(
+        &mut self,
+        menu: Entity<ContextMenu>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let menu_focus = menu.read(cx).focus_handle(cx);
         window.focus(&menu_focus, cx);
         let subscription =
@@ -1066,6 +1283,88 @@ impl ProjectPanel {
             });
         self.menu = Some((menu, position, subscription));
         cx.notify();
+    }
+
+    /// Where a menu opened by a key goes: below the selected row while it's on screen, or else
+    /// at the mouse.
+    fn below_selection(&self, window: &Window) -> Point<Pixels> {
+        match self.selected_bounds.get() {
+            Some(bounds) => gpui::point(bounds.left() + px(24.), bounds.bottom()),
+            None => window.mouse_position(),
+        }
+    }
+
+    /// Alt+Insert, as IntelliJ's New: what to make in the selected folder.
+    fn deploy_new_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let panel = cx.weak_entity();
+        let start = move |folder: bool| {
+            let panel = panel.clone();
+            move |window: &mut Window, cx: &mut App| {
+                panel
+                    .update(cx, |panel, cx| panel.start_new(folder, window, cx))
+                    .ok();
+            }
+        };
+        let menu = cx.new(|cx| {
+            ContextMenu::new(cx)
+                .item("File", None, start(false))
+                .item("Folder", None, start(true))
+        });
+        let position = self.below_selection(window);
+        self.show_menu(menu, position, window, cx);
+    }
+
+    /// The options button's menu: how the tree sorts, and what it shows.
+    fn deploy_options_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = self.options;
+        let panel = cx.weak_entity();
+        let toggle = move |change: fn(&mut ViewOptions)| {
+            let panel = panel.clone();
+            move |_: &mut Window, cx: &mut App| {
+                panel
+                    .update(cx, |panel, cx| {
+                        let mut options = panel.options;
+                        change(&mut options);
+                        panel.set_view_options(options, cx);
+                    })
+                    .ok();
+            }
+        };
+        let menu = cx.new(|cx| {
+            ContextMenu::new(cx)
+                .toggle(
+                    "Folders on Top",
+                    options.folders_on_top,
+                    toggle(|o| o.folders_on_top = !o.folders_on_top),
+                )
+                .separator()
+                .toggle(
+                    "Show Hidden Files",
+                    options.show_hidden,
+                    toggle(|o| o.show_hidden = !o.show_hidden),
+                )
+                .toggle(
+                    "Show Ignored Files",
+                    options.show_ignored,
+                    toggle(|o| o.show_ignored = !o.show_ignored),
+                )
+                .separator()
+                .toggle(
+                    "Only Changed Files",
+                    options.only_changed,
+                    toggle(|o| o.only_changed = !o.only_changed),
+                )
+        });
+        let position = match self.options_button_bounds.get() {
+            Some(bounds) => bounds.bottom_left(),
+            None => window.mouse_position(),
+        };
+        self.show_menu(menu, position, window, cx);
+    }
+
+    /// The open menu, for tests and the driver.
+    pub fn open_menu(&self) -> Option<&Entity<ContextMenu>> {
+        self.menu.as_ref().map(|(menu, _, _)| menu)
     }
 
     fn row_color(row: &Row, git: &GitStatus, theme: &Theme) -> gpui::Hsla {
@@ -1114,9 +1413,18 @@ impl ProjectPanel {
         let name: SharedString = row.entry.name.clone().into();
         let (click_path, menu_path, drag_path, drop_path) =
             (path.clone(), path.clone(), path.clone(), path.clone());
-        let dragged = DraggedEntry {
-            path: drag_path,
-            name: name.clone(),
+        // Dragging part of a selection drags all of it.
+        let dragged = if selected && !self.marked.is_empty() {
+            let paths = self.selection();
+            DraggedEntry {
+                name: format!("{} items", paths.len()).into(),
+                paths,
+            }
+        } else {
+            DraggedEntry {
+                paths: vec![drag_path],
+                name: name.clone(),
+            }
         };
 
         let chevron = is_dir.then(|| {
@@ -1215,10 +1523,24 @@ impl ProjectPanel {
                     cx.stop_propagation();
                 }),
             )
-            .drag_over::<DraggedEntry>(move |style, _, _, _| style.bg(drop_highlight))
-            .on_drop(cx.listener(move |this, dragged: &DraggedEntry, _, cx| {
-                this.move_entry(&dragged.path, &drop_path, cx);
-            }))
+            // Only folders light up, as they're what things go into. A drop on a file goes into
+            // its folder.
+            .when(is_dir, |row| {
+                row.drag_over::<DraggedEntry>(move |style, _, _, _| style.bg(drop_highlight))
+            })
+            .on_drop(
+                cx.listener(move |this, dragged: &DraggedEntry, window, cx| {
+                    this.request_move(dragged.paths.clone(), &drop_path, window, cx);
+                }),
+            )
+            .when(selected, |row| {
+                let bounds = self.selected_bounds.clone();
+                row.child(
+                    canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+            })
             .child(div().w(px(13.)).flex_none().children(chevron))
             .child(div().flex_none().child(icon))
             .child(
@@ -1306,6 +1628,7 @@ impl Panel for ProjectPanel {
         serde_json::to_value(SavedPanel {
             expanded,
             selected: self.selected.as_deref().and_then(relative),
+            options: self.options,
         })
         .unwrap_or_default()
     }
@@ -1314,6 +1637,10 @@ impl Panel for ProjectPanel {
         let Ok(saved) = serde_json::from_value::<SavedPanel>(state) else {
             return;
         };
+        self.options = saved.options;
+        if self.options.only_changed {
+            self.expand_changes(cx);
+        }
         let Some(tree) = &mut self.tree else { return };
         let root = tree.root().to_path_buf();
         for dir in saved.expanded {
@@ -1349,6 +1676,8 @@ impl Panel for ProjectPanel {
 impl Render for ProjectPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.global::<Theme>().clone();
+        // Set again as the selected row is drawn, so it's only known while that's on screen.
+        self.selected_bounds.set(None);
 
         let mut key_context = KeyContext::new_with_defaults(cx.platform_info().os);
         key_context.add("ProjectPanel");
@@ -1465,6 +1794,10 @@ impl Render for ProjectPanel {
             .on_action(cx.listener(|this, _: &ExpandOrDescend, _, cx| this.expand_or_descend(cx)))
             .on_action(cx.listener(|this, _: &CollapseOrAscend, _, cx| this.collapse_or_ascend(cx)))
             .on_action(cx.listener(|this, _: &Open, window, cx| this.open_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &New, window, cx| this.deploy_new_menu(window, cx)))
+            .on_action(cx.listener(|this, _: &ViewOptionsMenu, window, cx| {
+                this.deploy_options_menu(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &NewFile, window, cx| this.start_new(false, window, cx)),
             )
@@ -1518,6 +1851,36 @@ impl Render for ProjectPanel {
                                 .font_weight(gpui::FontWeight::NORMAL)
                                 .child(format!("Search for: {query}")),
                         )
+                    })
+                    // How the tree sorts and what it shows, highlighted while anything's hidden.
+                    .child({
+                        let filtering = self.options.only_changed
+                            || !self.options.show_hidden
+                            || !self.options.show_ignored;
+                        let bounds = self.options_button_bounds.clone();
+                        div()
+                            .id("project-options")
+                            .debug_selector(|| "project-options".into())
+                            .mr(px(2.))
+                            .p(px(3.))
+                            .rounded(px(4.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.hover))
+                            .child(svg().path(Icon::Filter.path()).size(px(14.)).text_color(
+                                if filtering {
+                                    theme.accent
+                                } else {
+                                    theme.text_muted
+                                },
+                            ))
+                            .child(
+                                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                                    .absolute()
+                                    .size_full(),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.deploy_options_menu(window, cx)
+                            }))
                     })
                     // IntelliJ's Select Opened File: shows the open file in the tree.
                     .child(

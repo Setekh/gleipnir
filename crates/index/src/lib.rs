@@ -19,5 +19,5 @@ pub use scan::{FileChanges, FileList, scan_files};
 pub use search::{
     Cancel, FileHit, Query, SymbolEntry, SymbolFilter, SymbolHit, search_files, search_symbols,
 };
-pub use tree::{DirEntry, EntryKind, FileTree, Row, is_ignored, read_directory};
+pub use tree::{DirEntry, EntryKind, FileTree, Row, ViewOptions, is_ignored, read_directory};
 pub use watch::{DirWatcher, ProjectWatcher, watch, watch_dirs};

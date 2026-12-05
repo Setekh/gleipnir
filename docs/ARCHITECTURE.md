@@ -161,6 +161,19 @@ symbol index and git status. The project tree reads git status and change events
 folder is only ever watched and scanned once. Changes inside ignored top-level folders, like
 `target/`, don't trigger git refreshes, as builds churn through them constantly.
 
+The tree's options button sets how it's shown, per project: folders on top or mixed in by name,
+hidden (dot) files, ignored files, and only what Git says has changed, which opens the folders
+leading to the changes. They're applied as the rows are built (`FileTree::rows_with`), so nothing
+is read again. Alt+Insert (Cmd+N) offers a file or a folder, as IntelliJ's New does; a name ending
+in `/` makes a folder either way.
+
+Dropping files or folders onto a folder opens IntelliJ's Move dialog rather than moving at once.
+Its Update references is offered when a running server registered `workspace/willRenameFiles` for
+those paths (rust-analyzer for `mod` declarations, TypeScript for imports): the server's edits
+are applied first, while the files are where its answer expects them, then they move and the
+servers that asked are sent `didRenameFiles`. A moved file that's open is closed on its server
+under the old name and opened under the new one.
+
 Matching is our own, in `index::fuzzy`: a dynamic program that rewards word starts, camelCase humps
 and consecutive runs, so `usrCtl` finds `UserController`. Searches run on every core and keep only the
 best results, and a newer keystroke cancels an older search still running.
@@ -465,6 +478,11 @@ and edges that resize it (`workspace/decorations.rs`). `GLEIPNIR_WINDOW_DECORATI
 for the compositor's title bar instead. The branch's menu lists local
 branches, then remote ones, most recently committed to first, and switches with `git switch`,
 which refuses rather than lose uncommitted work; its message is shown as it is.
+
+About Gleipnir, in the app menu (File on Linux), shows the version, the commit it was built from
+(recorded by the workspace crate's build script), and the path of the program that's running, so
+it's clear which of several installed copies is open. `gleipnir --version` prints the same
+version and commit.
 
 ### Settings
 
