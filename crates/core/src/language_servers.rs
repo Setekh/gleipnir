@@ -263,11 +263,17 @@ impl LanguageServers {
             .filter(|h| h.is_alive())
     }
 
+    /// What the file's server can do, once it's said: until it has answered `initialize`, its
+    /// capabilities are empty, which would read as it being able to do nothing.
     pub fn capabilities_for(
         &self,
         buffer: &Entity<BufferModel>,
         cx: &App,
     ) -> Option<lsp::ServerCapabilities> {
+        let package = Self::package_for(buffer, cx)?;
+        if !matches!(self.status(&package), Some(ServerStatus::Running { .. })) {
+            return None;
+        }
         Some(self.server_for(buffer, cx)?.capabilities())
     }
 
@@ -997,12 +1003,14 @@ impl LanguageServers {
         buffer: &Entity<BufferModel>,
         cx: &App,
     ) -> Result<Arc<LanguageServer>> {
-        if let Some(server) = self.server_for(buffer, cx) {
+        let package = Self::package_for(buffer, cx)
+            .ok_or_else(|| anyhow!("no language server handles this file"))?;
+        // Nothing may be asked before it has answered `initialize`.
+        let running = matches!(self.status(&package), Some(ServerStatus::Running { .. }));
+        if running && let Some(server) = self.server_for(buffer, cx) {
             self.catch_up(buffer, cx);
             return Ok(server);
         }
-        let package = Self::package_for(buffer, cx)
-            .ok_or_else(|| anyhow!("no language server handles this file"))?;
         Err(match self.status(&package) {
             Some(ServerStatus::Starting) => anyhow!("the language server is still starting"),
             Some(ServerStatus::Installing) => anyhow!("the language server is being installed"),

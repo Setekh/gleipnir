@@ -520,7 +520,9 @@ fn choose_and_start(
         Some(false) => "Run",
         None => "Run Configuration",
     };
-    workspace.toggle_modal(window, cx, move |_, cx| {
+    // Below the toolbar's button when it was clicked, or at the top for a shortcut.
+    let anchor = workspace.chooser_anchor(false, window, cx);
+    workspace.toggle_modal_at(anchor, window, cx, move |_, cx| {
         Picker::new(
             title,
             items,
@@ -554,7 +556,8 @@ fn attach_to_process(workspace: &mut Workspace, window: &mut Window, cx: &mut Co
         })
         .collect();
     let weak = cx.weak_entity();
-    workspace.toggle_modal(window, cx, move |_, cx| {
+    let anchor = workspace.chooser_anchor(false, window, cx);
+    workspace.toggle_modal_at(anchor, window, cx, move |_, cx| {
         Picker::new(
             "Attach to Process",
             items,
@@ -583,7 +586,7 @@ fn attach_to_process(workspace: &mut Workspace, window: &mut Window, cx: &mut Co
                 // Opened after this picker has gone.
                 window.defer(cx, move |window, cx| {
                     let _ = workspace.update(cx, |workspace, cx| {
-                        workspace.toggle_modal(window, cx, move |_, cx| {
+                        workspace.toggle_modal_at(anchor, window, cx, move |_, cx| {
                             Picker::new(
                                 format!("Attach to {} with", process.name),
                                 items,
@@ -628,29 +631,29 @@ fn run_or_debug_menu(
     let Some(debugger) = debugger(workspace, cx) else {
         return;
     };
-    let items = vec![
-        PickerItem {
-            label: format!("Run '{}'", target.name),
-            ..Default::default()
-        },
-        PickerItem {
-            label: format!("Debug '{}'", target.name),
-            ..Default::default()
-        },
-    ];
-    workspace.toggle_modal(window, cx, move |_, cx| {
-        Picker::new(
-            target.name.clone(),
-            items,
-            0,
-            move |index, _, cx| {
-                debugger.update(cx, |d, cx| {
-                    d.start(target, index == 1, cx);
+    // A small menu at the Run icon that was clicked, as IntelliJ's is.
+    let Some(position) = workspace
+        .chooser_anchor(true, window, cx)
+        .map(|anchor| anchor.bottom_left())
+    else {
+        return;
+    };
+    let (run, debug) = (debugger.clone(), debugger);
+    let (run_target, debug_target) = (target.clone(), target.clone());
+    let menu = cx.new(|cx| {
+        gleipnir_ui::ContextMenu::new(cx)
+            .item(format!("Run '{}'", target.name), None, move |_, cx| {
+                run.update(cx, |d, cx| {
+                    d.start(run_target.clone(), false, cx);
                 });
-            },
-            cx,
-        )
+            })
+            .item(format!("Debug '{}'", target.name), None, move |_, cx| {
+                debug.update(cx, |d, cx| {
+                    d.start(debug_target.clone(), true, cx);
+                });
+            })
     });
+    workspace.show_menu(menu, position, window, cx);
 }
 
 /// The run configuration and the Run, Debug and Stop buttons, in the title bar as IntelliJ has them.

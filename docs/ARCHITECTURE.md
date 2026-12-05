@@ -287,8 +287,30 @@ the same keystroke that typed the character.
 
 A server is *busy* while it reports `$/progress`, and, for servers whose manifest says
 `reports_ready` (rust-analyzer), until it says it's quiescent. Without that, the gaps between its
-loading steps look like readiness, and early requests get empty answers. When an answer is empty
-while the server is busy, the status bar says so instead of "not found". Servers configured through
+loading steps look like readiness, and early requests get empty answers.
+
+What's loading is always visible: the status bar shows a spinner and the first of everything
+features wait on (finding SDKs, installing tools, servers starting or loading the project, indexing
+symbols), with the rest in its tooltip. Navigation that waits on a server says so where it was
+asked for: if the answer takes more than a moment, a small popup at the mouse or caret names what
+it's finding and what the server is still doing, and Esc cancels. An answer that's empty, or an
+error, while the server is starting, installing or busy isn't the final word: the request waits
+for the server's next change of state until it's ready, then asks again (`code_nav/src/waiting.rs`).
+Nothing is asked of a server, and none of its capabilities are believed, until it has answered
+`initialize`: before then it advertises nothing, which read as "this server can't find
+declarations".
+
+A run says what it's waiting for too. Its console notes when it's waiting for the project's SDKs to
+be found, and the Run panel's header shows a spinner, how long it's been going, and, until the
+program prints anything, that it has no output yet and what its language's server is still
+loading, since a test runner can be silent for a long time before its first result while both
+compete for the machine.
+
+Choosers open where they were asked for (`Workspace::chooser_anchor`): at the mouse when a click
+opened them, as for a Run icon or Ctrl+click, and beside the caret when a key did and the choice is
+about the code there, as for Alt+Enter or several declarations. Otherwise, like Run's configuration
+list from its shortcut, they open at the top of the window. A Run icon offers Run and Debug in a
+small menu at the icon. Servers configured through
 `initializationOptions` get them from their manifest; TypeScript uses that to keep tsserver's
 syntax-only server from answering navigation before the project has loaded.
 

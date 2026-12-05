@@ -2054,6 +2054,7 @@ dependencies = [
  "gleipnir-editor",
  "gleipnir-index",
  "gleipnir-lsp",
+ "gleipnir-packages",
  "gleipnir-syntax",
  "gleipnir-test-support",
  "gleipnir-text",

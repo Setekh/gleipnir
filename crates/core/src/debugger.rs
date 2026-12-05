@@ -34,7 +34,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type LaunchId = u64;
 
@@ -265,6 +265,8 @@ pub struct Launch {
     _program_output: Option<Task<()>>,
     /// For a test target, its results as they come in.
     pub tests: Option<TestRun>,
+    /// When it was asked for, to show how long it's been going.
+    pub started: Instant,
 
     stopping: bool,
     _task: Option<Task<()>>,
@@ -922,10 +924,17 @@ impl Debugger {
             env: None,
             _program_output: None,
             tests: None,
+            started: Instant::now(),
             stopping: false,
             _task: None,
         };
         let toolchains = self.toolchains.clone();
+        if toolchains.read(cx).is_detecting() {
+            launch.println(
+                ConsoleKind::Info,
+                "Waiting for the project's SDKs and tools to be found…",
+            );
+        }
         launch._task = Some(cx.spawn(async move |this, cx| {
             // Right after opening a project, its SDKs and tools may still be being found.
             let mut waited = Duration::ZERO;
@@ -1029,6 +1038,7 @@ impl Debugger {
             env: None,
             _program_output: None,
             tests: None,
+            started: Instant::now(),
             stopping: false,
             _task: Some(task),
         });
