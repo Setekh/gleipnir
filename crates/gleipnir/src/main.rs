@@ -159,6 +159,7 @@ fn bind_all_keys(cx: &mut App) -> Vec<String> {
     gleipnir_debugger_ui::bind_keys(cx);
     gleipnir_git_ui::bind_keys(cx);
     gleipnir_terminal::bind_keys(cx);
+    gleipnir_new_project::bind_keys(cx);
     // Loaded last, so that it overrides the defaults.
     load_user_keymap(&gleipnir_workspace::user_keymap_path(), cx)
 }
@@ -260,6 +261,7 @@ fn main() {
                 gleipnir_agent::add_to_workspace(workspace, window, cx);
                 gleipnir_terminal::add_to_workspace(workspace, window, cx);
                 gleipnir_updater::add_to_workspace(workspace, window, cx);
+                gleipnir_new_project::add_to_workspace(workspace, window, cx);
             })));
 
             let window = open_project_window(target.root.clone(), false, cx);
@@ -307,6 +309,7 @@ fn set_menus(cx: &mut App) {
         Menu {
             name: "File".into(),
             items: vec![
+                MenuItem::action("New Project…", gleipnir_new_project::NewProject),
                 MenuItem::action("New", NewFile),
                 MenuItem::action("Open File…", OpenFile),
                 MenuItem::action("Open Folder…", OpenFolder),

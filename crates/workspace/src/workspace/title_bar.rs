@@ -29,6 +29,9 @@ pub enum TitleSide {
     Right,
 }
 
+/// The New Project dialog's action, in `gleipnir_new_project`.
+const NEW_PROJECT_ACTION: &str = "new_project::NewProject";
+
 /// A menu open from the title bar, where it opened, and where focus goes back to when it closes.
 pub(super) type OpenMenu = (
     Entity<ContextMenu>,
@@ -372,7 +375,7 @@ impl Workspace {
             .collect()
     }
 
-    /// The projects menu: those opened before, then opening another.
+    /// The projects menu: those opened before, then starting a new one or opening another.
     fn open_project_menu(
         &mut self,
         position: Point<Pixels>,
@@ -396,7 +399,17 @@ impl Workspace {
                     super::open_project_window(Some(path.clone()), false, cx);
                 });
             }
-            menu.separator().item("Open…", None, |window, cx| {
+            menu = menu.separator();
+            // The New Project dialog is a crate above this one, so its action is named rather
+            // than referred to, and left out where it isn't built in, as in this crate's tests.
+            if cx.build_action(NEW_PROJECT_ACTION, None).is_ok() {
+                menu = menu.item("New Project…", None, |window, cx| {
+                    if let Ok(action) = cx.build_action(NEW_PROJECT_ACTION, None) {
+                        window.dispatch_action(action, cx);
+                    }
+                });
+            }
+            menu.item("Open…", None, |window, cx| {
                 window.dispatch_action(Box::new(OpenFolder), cx)
             })
         });

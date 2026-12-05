@@ -13,7 +13,9 @@ pub mod manifest;
 pub mod project_style;
 pub mod registry;
 pub mod sdk;
+pub mod sdk_install;
 pub mod settings;
+pub mod templates;
 pub mod testing;
 pub mod tools;
 

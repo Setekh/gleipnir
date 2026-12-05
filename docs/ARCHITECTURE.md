@@ -59,7 +59,7 @@ and can be tested without a window.
 gleipnir                 binary: startup, wiring, keymap defaults
    |
    +-- project_panel   search   code_nav   debugger_ui   settings_ui   git_ui   agent
-   +-- suggest   terminal   updater
+   +-- suggest   terminal   updater   new_project
    |        (each feature contributes panels and actions to the workspace)
    |
 workspace                window layout, docks, tool rail, split panes, tabs, action registry
@@ -70,7 +70,8 @@ ui                       theme, text input, virtual list, tree, popover, context
    |
 core                     GPUI entities around the services below: BufferStore, LanguageServers, Debugger
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-packages    manifests, package registry, SDK registry, tool resolution and installation
+packages    manifests, package registry, SDK registry and downloads, tool resolution and
+            installation, new project templates
 lsp         JSON-RPC transport and typed LSP client
 dap         DAP transport, session state machine, child sessions
 index       file scanning, fuzzy matching, tree-sitter symbol index
@@ -274,6 +275,32 @@ blocks editing: the affected features are disabled until it's there.
 | Go | gopls | dlv | GOROOT |
 | Odin | ols | lldb-dap | Odin install directory |
 | TS / JS | a TS server, preferring the project's own `typescript` | js-debug | Node install |
+
+### New Project
+
+File › New Project… (also in the main toolbar's project menu) is IntelliJ's New Project dialog, in
+`new_project`: the kinds of project on the left (Rust binary or library, Go, TypeScript with
+optional vitest, C# console, Odin, empty), and on the right the name, the folder it goes in, the
+kind's options, its SDK and whether to `git init` (with a `.gitignore`, and nothing committed).
+Create says why it can't be used until it can. What a project starts with is plain data in
+`packages::templates`, written directly rather than by `cargo new` or `dotnet new`, so it's instant
+and tested without the tools: only the version of the chosen SDK matters, for the Rust edition, Go's
+`go` line and .NET's target framework. `npm install` and `git init` are the only tools run, with the
+chosen SDK's environment, and their failing leaves the project made, with a warning. The project
+opens in a window of its own with the SDK it was created with.
+
+The SDK chooser lists what the window detected, adds a folder by hand, or downloads one, as
+IntelliJ's Download JDK does (`packages::sdk_install`). Each vendor's own list says what there is,
+and a download is checked against the checksum it publishes before anything is unpacked: sha256 in
+Go's list, Node's `SHASUMS256.txt`, sha512 in .NET's release metadata (its archive rather than
+`dotnet-install.sh`, so it's verified like the rest), and the digest GitHub gives Odin's assets.
+Downloads stream to disk, are unpacked into a staging folder and moved to the state folder's
+`sdks/<kind>/<version>` only when complete, then added like an SDK added by hand, for every
+project; the window's own project is pinned to the SDK it had, as added SDKs come first among the
+defaults. Rust is the exception: rustup's `cargo` and `rustc` are proxies that need `RUSTUP_HOME`,
+which the Rust SDK's environment doesn't set, so a verified `rustup-init` installs into rustup's own
+`~/.cargo` and `~/.rustup` (or `CARGO_HOME` and `RUSTUP_HOME`), where Gleipnir already looks, and an
+existing rustup gets the toolchain added instead.
 
 ## Code intelligence
 
