@@ -2001,6 +2001,7 @@ dependencies = [
  "gleipnir-debugger-ui",
  "gleipnir-editor",
  "gleipnir-git-ui",
+ "gleipnir-new-project",
  "gleipnir-packages",
  "gleipnir-project-panel",
  "gleipnir-search",
@@ -2054,6 +2055,7 @@ dependencies = [
  "gleipnir-editor",
  "gleipnir-index",
  "gleipnir-lsp",
+ "gleipnir-packages",
  "gleipnir-syntax",
  "gleipnir-test-support",
  "gleipnir-text",
@@ -2163,6 +2165,7 @@ dependencies = [
  "notify",
  "proptest",
  "regex",
+ "serde_json",
  "similar",
  "tempfile",
  "trash",
@@ -2178,6 +2181,21 @@ dependencies = [
  "lsp-types",
  "serde",
  "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "gleipnir-new-project"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "gleipnir-core",
+ "gleipnir-packages",
+ "gleipnir-test-support",
+ "gleipnir-ui",
+ "gleipnir-workspace",
+ "gpui",
  "tempfile",
 ]
 

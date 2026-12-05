@@ -10,6 +10,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAIN: &str =
@@ -118,15 +119,46 @@ fn answer(root: &Path, method: &str, params: &Value) -> Value {
     }
 }
 
-fn fake_launcher(root: PathBuf, log: Arc<Mutex<Log>>) -> Launcher {
+/// How the fake behaves before it's ready.
+#[derive(Clone, Copy, PartialEq)]
+enum Startup {
+    Quick,
+    /// Loading the project until a flag is set: until then it finds no declarations, as a real
+    /// server answers before it knows, and once it's set it says it's ready.
+    Loading,
+    /// Doesn't answer `initialize` until the flag is set, so it's starting until then.
+    Slow,
+}
+
+fn fake_launcher_loading(
+    root: PathBuf,
+    log: Arc<Mutex<Log>>,
+    loaded: Option<Arc<AtomicBool>>,
+    startup: Startup,
+) -> Launcher {
     Rc::new(move |_, _, _| {
         let (client_read, server_write) = std::io::pipe()?;
         let (server_read, client_write) = std::io::pipe()?;
-        let (root, log) = (root.clone(), log.clone());
+        let (root, log, loaded) = (root.clone(), log.clone(), loaded.clone());
+        let writer = Arc::new(Mutex::new(server_write));
+        let ready = json!({ "jsonrpc": "2.0", "method": "experimental/serverStatus",
+            "params": { "health": "ok", "quiescent": true } });
+        if startup == Startup::Loading
+            && let Some(loaded) = loaded.clone()
+        {
+            let ready = ready.clone();
+            let writer = writer.clone();
+            std::thread::spawn(move || {
+                while !loaded.load(Ordering::SeqCst) {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                write_message(&mut *writer.lock().unwrap(), &ready).ok();
+            });
+        }
         std::thread::spawn(move || {
             let mut reader = BufReader::new(server_read);
-            let mut writer = server_write;
             while let Ok(Some(message)) = read_message(&mut reader) {
+                let mut writer = writer.lock().unwrap();
                 let Some(method) = message["method"].as_str() else {
                     log.lock().unwrap().responses.push(message.clone());
                     continue;
@@ -138,7 +170,7 @@ fn fake_launcher(root: PathBuf, log: Arc<Mutex<Log>>) -> Launcher {
                     let diagnostics = json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
                         "uri": uri, "diagnostics": [{ "range": range(0, 0, 0, 3), "message": "unused", "severity": 2 }]
                     } });
-                    write_message(&mut writer, &diagnostics).ok();
+                    write_message(&mut *writer, &diagnostics).ok();
                 }
                 if method == "workspace/executeCommand" {
                     // The command's work comes back as a request for us to apply an edit.
@@ -146,11 +178,28 @@ fn fake_launcher(root: PathBuf, log: Arc<Mutex<Log>>) -> Launcher {
                     let request = json!({ "jsonrpc": "2.0", "id": 99, "method": "workspace/applyEdit", "params": {
                         "edit": { "changes": { main: [edit(0, 0, 0, 0, "// commanded\n")] } }
                     } });
-                    write_message(&mut writer, &request).ok();
+                    write_message(&mut *writer, &request).ok();
                 }
                 if message.get("id").is_some() {
-                    let reply = json!({ "jsonrpc": "2.0", "id": message["id"], "result": answer(&root, method, params) });
-                    write_message(&mut writer, &reply).ok();
+                    let still_loading = loaded
+                        .as_ref()
+                        .is_some_and(|loaded| !loaded.load(Ordering::SeqCst));
+                    let result = if still_loading && method == "textDocument/definition" {
+                        json!([])
+                    } else {
+                        answer(&root, method, params)
+                    };
+                    let slow = startup == Startup::Slow && method == "initialize";
+                    if slow && let Some(loaded) = &loaded {
+                        while !loaded.load(Ordering::SeqCst) {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                    }
+                    let reply = json!({ "jsonrpc": "2.0", "id": message["id"], "result": result });
+                    write_message(&mut *writer, &reply).ok();
+                    if slow {
+                        write_message(&mut *writer, &ready).ok();
+                    }
                 }
             }
         });
@@ -171,6 +220,14 @@ struct Setup<'a> {
 }
 
 fn setup(cx: &mut TestAppContext) -> (tempfile::TempDir, Setup<'_>) {
+    setup_loading(cx, None, Startup::Quick)
+}
+
+fn setup_loading(
+    cx: &mut TestAppContext,
+    loaded: Option<Arc<AtomicBool>>,
+    startup: Startup,
+) -> (tempfile::TempDir, Setup<'_>) {
     isolate_state();
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -187,7 +244,10 @@ fn setup(cx: &mut TestAppContext) -> (tempfile::TempDir, Setup<'_>) {
     ]);
     let log = Arc::new(Mutex::new(Log::default()));
     let store = cx.new(|_| BufferStore::new());
-    let (project_root, launcher) = (root.clone(), fake_launcher(root.clone(), log.clone()));
+    let (project_root, launcher) = (
+        root.clone(),
+        fake_launcher_loading(root.clone(), log.clone(), loaded, startup),
+    );
     let (workspace, cx) = cx.add_window_view(|window, cx| {
         let mut workspace = Workspace::new(store, Some(project_root.clone()), window, cx);
         let toolchains = workspace.toolchains().clone();
@@ -320,6 +380,125 @@ fn go_to_declaration_opens_the_other_file_and_back_returns(cx: &mut TestAppConte
     s.wait_for(("src/main.rs", 2, 21));
     s.cx.simulate_keystrokes(Keys::FORWARD);
     s.wait_for(("src/shapes.rs", 0, 7));
+}
+
+impl Setup<'_> {
+    fn waiting_popup(&mut self) -> Option<(String, Option<String>)> {
+        let workspace = self.workspace.clone();
+        self.cx.update(|_, cx| {
+            let popup = workspace.read(cx).active_modal::<WaitingPopup>()?;
+            let popup = popup.read(cx);
+            Some((popup.title().to_string(), popup.detail(cx)))
+        })
+    }
+
+    fn requests(&self, method: &str) -> usize {
+        let log = self.log.lock().unwrap();
+        log.methods.iter().filter(|m| *m == method).count()
+    }
+}
+
+#[gpui::test]
+fn go_to_declaration_while_the_server_loads_waits_for_it_and_asks_again(cx: &mut TestAppContext) {
+    let loaded = Arc::new(AtomicBool::new(false));
+    let (_dir, mut s) = setup_loading(cx, Some(loaded.clone()), Startup::Loading);
+    s.open("src/main.rs", 2, 21);
+    s.cx.simulate_keystrokes(Keys::DECLARATION);
+    run_until(s.cx, |cx| {
+        let workspace = s.workspace.clone();
+        cx.update(|_, cx| workspace.read(cx).active_modal::<WaitingPopup>().is_some())
+    });
+    let (title, detail) = s.waiting_popup().unwrap();
+    assert_eq!(title, "Finding the declaration of area…");
+    assert_eq!(
+        detail.as_deref(),
+        Some("rust-analyzer is loading the project…")
+    );
+    // Nothing's said to have failed while it waits.
+    assert_eq!(s.message(), None);
+    assert_eq!(s.active(), Some(("src/main.rs".into(), 2, 21)));
+
+    loaded.store(true, Ordering::SeqCst);
+    s.wait_for(("src/shapes.rs", 0, 7));
+    assert_eq!(s.waiting_popup(), None);
+    assert_eq!(s.requests("textDocument/definition"), 2);
+}
+
+#[gpui::test]
+fn go_to_declaration_while_the_server_starts_waits_for_it(cx: &mut TestAppContext) {
+    let loaded = Arc::new(AtomicBool::new(false));
+    let (_dir, mut s) = setup_loading(cx, Some(loaded.clone()), Startup::Slow);
+    let path = s.root.join("src/main.rs");
+    let workspace = s.workspace.clone();
+    let task = s.cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| w.open_path_at(path, Some((2, 21)), window, cx))
+    });
+    gleipnir_test_support::resolve(s.cx, task).unwrap();
+    let servers =
+        s.cx.update(|_, cx| workspace.read(cx).language_servers().clone());
+    run_until(s.cx, |cx| {
+        cx.update(|_, cx| servers.read(cx).status("rust") == Some(&ServerStatus::Starting))
+    });
+    // It can't say yet what the server can do, so that's no reason to give up.
+    s.cx.simulate_keystrokes(Keys::DECLARATION);
+    run_until(s.cx, |cx| {
+        let workspace = s.workspace.clone();
+        cx.update(|_, cx| workspace.read(cx).active_modal::<WaitingPopup>().is_some())
+    });
+    assert_eq!(s.message(), None);
+    let (_, detail) = s.waiting_popup().unwrap();
+    assert_eq!(detail.as_deref(), Some("rust-analyzer is starting…"));
+    loaded.store(true, Ordering::SeqCst);
+    s.wait_for(("src/shapes.rs", 0, 7));
+    assert_eq!(s.waiting_popup(), None);
+}
+
+#[gpui::test]
+fn closing_the_waiting_popup_cancels_the_request(cx: &mut TestAppContext) {
+    let loaded = Arc::new(AtomicBool::new(false));
+    let (_dir, mut s) = setup_loading(cx, Some(loaded.clone()), Startup::Loading);
+    s.open("src/main.rs", 2, 21);
+    s.cx.simulate_keystrokes(Keys::DECLARATION);
+    run_until(s.cx, |cx| {
+        let workspace = s.workspace.clone();
+        cx.update(|_, cx| workspace.read(cx).active_modal::<WaitingPopup>().is_some())
+    });
+    s.cx.simulate_keystrokes("escape");
+    assert_eq!(s.waiting_popup(), None);
+    loaded.store(true, Ordering::SeqCst);
+    // Long enough for the server to be ready and a retry to have landed, had there been one.
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(600);
+    while std::time::Instant::now() < until {
+        s.cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(s.active(), Some(("src/main.rs".into(), 2, 21)));
+    assert_eq!(s.requests("textDocument/definition"), 1);
+}
+
+#[gpui::test]
+fn the_status_bar_says_what_is_loading(cx: &mut TestAppContext) {
+    let loaded = Arc::new(AtomicBool::new(false));
+    let (_dir, mut s) = setup_loading(cx, Some(loaded.clone()), Startup::Loading);
+    s.open("src/main.rs", 0, 0);
+    let workspace = s.workspace.clone();
+    let activity = |s: &mut Setup| {
+        s.cx.update(|_, cx| background_activity(workspace.read(cx), cx))
+    };
+    assert!(
+        activity(&mut s).contains(&"rust-analyzer: loading the project".to_string()),
+        "{:?}",
+        activity(&mut s)
+    );
+    loaded.store(true, Ordering::SeqCst);
+    run_until(s.cx, |cx| {
+        let workspace = s.workspace.clone();
+        cx.update(|_, cx| {
+            !background_activity(workspace.read(cx), cx)
+                .iter()
+                .any(|line| line.starts_with("rust-analyzer"))
+        })
+    });
 }
 
 #[gpui::test]

@@ -35,6 +35,50 @@ pub fn bind_keys(cx: &mut App) {
 
 const ROW_HEIGHT: f32 = 22.;
 
+/// While a launch is going: its status, how long it's been, and, until it's printed anything,
+/// what its language's server is still loading. A runner can look stalled for a long while before
+/// its first line, and the two compete for the machine, so both are worth seeing.
+fn live_status_text(launch: &Launch, workspace: &WeakEntity<Workspace>, cx: &App) -> String {
+    let mut text = status_text(launch);
+    if !launch.status.is_live() || launch.status == LaunchStatus::Paused {
+        return text;
+    }
+    let elapsed = launch.started.elapsed().as_secs();
+    if elapsed >= 1 {
+        text.push_str(&format!(" · {elapsed} s"));
+    }
+    let quiet = launch
+        .console
+        .iter()
+        .all(|line| line.kind == gleipnir_core::ConsoleKind::Info);
+    if quiet {
+        if elapsed >= 3 {
+            text.push_str(" · no output yet");
+        }
+        if let Some(note) = server_note(&launch.target.package_id, workspace, cx) {
+            text.push_str(&format!(" · {note}"));
+        }
+    }
+    text
+}
+
+/// What the language server for a package is still doing, if it isn't ready.
+fn server_note(package_id: &str, workspace: &WeakEntity<Workspace>, cx: &App) -> Option<String> {
+    let server = gleipnir_packages::registry()
+        .package(package_id)?
+        .manifest
+        .server
+        .as_ref()?
+        .tool
+        .clone();
+    let workspace = workspace.upgrade()?;
+    let servers = workspace.read(cx).language_servers().read(cx);
+    match gleipnir_code_nav::readiness(servers, package_id, &server) {
+        gleipnir_code_nav::Readiness::Loading(what) => Some(what),
+        _ => None,
+    }
+}
+
 fn status_text(launch: &Launch) -> String {
     match &launch.status {
         LaunchStatus::Building => "Building…".into(),
@@ -192,6 +236,7 @@ pub fn test_rows_text(
 
 pub struct RunPanel {
     debugger: Entity<Debugger>,
+    workspace: WeakEntity<Workspace>,
     console: Entity<ConsoleView>,
     tests: Entity<TestResultsView>,
     focus_handle: FocusHandle,
@@ -210,6 +255,7 @@ impl RunPanel {
         subscriptions.push(cx.observe(&debugger, |this, _, cx| this.sync(cx)));
         Self {
             debugger,
+            workspace,
             console,
             tests,
             focus_handle: cx.focus_handle(),
@@ -282,7 +328,11 @@ impl Render for RunPanel {
         let shown = self.shown(debugger);
         let has_tests = shown.is_some_and(|l| l.tests.is_some());
         let (id, status, live) = match shown {
-            Some(l) => (Some(l.id), status_text(l), l.status.is_live()),
+            Some(l) => (
+                Some(l.id),
+                live_status_text(l, &self.workspace, cx),
+                l.status.is_live(),
+            ),
             None => (None, String::new(), false),
         };
         let tabs: Vec<_> = debugger
@@ -338,11 +388,15 @@ impl Render for RunPanel {
                             this.debugger.update(cx, |d, cx| d.set_active(id, cx))
                         }))
                     })
+                    .when(live, |d| {
+                        d.child(gleipnir_ui::spinner("run-spinner", 12., theme.accent))
+                    })
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .debug_selector(|| "run-status".into())
                             .text_color(theme.text_muted)
                             .child(status),
                     ),
@@ -563,7 +617,8 @@ impl DebugPanel {
             .collect();
         self.workspace
             .update(cx, |workspace, cx| {
-                workspace.toggle_modal(window, cx, move |_, cx| {
+                let anchor = workspace.chooser_anchor(false, window, cx);
+                workspace.toggle_modal_at(anchor, window, cx, move |_, cx| {
                     Picker::new(
                         "Thread",
                         items,

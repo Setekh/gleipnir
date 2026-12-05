@@ -381,7 +381,15 @@ impl TestResultsView {
                     cx.listener(move |this, _, _, cx| this.set_show_passed(!show_passed, cx)),
                 ),
             )
-            .child(svg().path(icon.path()).size(px(13.)).text_color(color))
+            .child(if state == TestState::Running && self.tests(cx).is_some() {
+                gleipnir_ui::spinner("tests-spinner", 13., color).into_any_element()
+            } else {
+                svg()
+                    .path(icon.path())
+                    .size(px(13.))
+                    .text_color(color)
+                    .into_any_element()
+            })
             .child(
                 div()
                     .flex_1()

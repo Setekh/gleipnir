@@ -59,7 +59,7 @@ and can be tested without a window.
 gleipnir                 binary: startup, wiring, keymap defaults
    |
    +-- project_panel   search   code_nav   debugger_ui   settings_ui   git_ui   agent
-   +-- suggest   terminal   updater
+   +-- suggest   terminal   updater   new_project
    |        (each feature contributes panels and actions to the workspace)
    |
 workspace                window layout, docks, tool rail, split panes, tabs, action registry
@@ -70,7 +70,8 @@ ui                       theme, text input, virtual list, tree, popover, context
    |
 core                     GPUI entities around the services below: BufferStore, LanguageServers, Debugger
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-packages    manifests, package registry, SDK registry, tool resolution and installation
+packages    manifests, package registry, SDK registry and downloads, tool resolution and
+            installation, new project templates
 lsp         JSON-RPC transport and typed LSP client
 dap         DAP transport, session state machine, child sessions
 index       file scanning, fuzzy matching, tree-sitter symbol index
@@ -128,6 +129,11 @@ The grammars' highlight queries need care, as they were written for different ed
   blocks. The text in each block, with its emphasis, code and links, has a grammar of its own,
   which highlighting parses over each block in view, in place, so its positions are the
   document's, and paints over the block's colours.
+- **File watching reports changes, not reads.** Linux's inotify also says when files are opened
+  and read, and passing those on was a loop: a language server told a file changed read it, and
+  the read came back as another change. On a Unity project that grew csharp-ls by gigabytes a
+  minute. `GLEIPNIR_LSP_LOG=<file>` traces every message to and from the servers, for finding
+  such things.
 - **Markup languages map onto the same colours.** A JSON key is a property, CSS's at-rules are
   keywords, and Markdown's headings, code, links and emphasis take keyword, string, label and
   parameter colours, so themes need nothing new.
@@ -270,6 +276,32 @@ blocks editing: the affected features are disabled until it's there.
 | Odin | ols | lldb-dap | Odin install directory |
 | TS / JS | a TS server, preferring the project's own `typescript` | js-debug | Node install |
 
+### New Project
+
+File › New Project… (also in the main toolbar's project menu) is IntelliJ's New Project dialog, in
+`new_project`: the kinds of project on the left (Rust binary or library, Go, TypeScript with
+optional vitest, C# console, Odin, empty), and on the right the name, the folder it goes in, the
+kind's options, its SDK and whether to `git init` (with a `.gitignore`, and nothing committed).
+Create says why it can't be used until it can. What a project starts with is plain data in
+`packages::templates`, written directly rather than by `cargo new` or `dotnet new`, so it's instant
+and tested without the tools: only the version of the chosen SDK matters, for the Rust edition, Go's
+`go` line and .NET's target framework. `npm install` and `git init` are the only tools run, with the
+chosen SDK's environment, and their failing leaves the project made, with a warning. The project
+opens in a window of its own with the SDK it was created with.
+
+The SDK chooser lists what the window detected, adds a folder by hand, or downloads one, as
+IntelliJ's Download JDK does (`packages::sdk_install`). Each vendor's own list says what there is,
+and a download is checked against the checksum it publishes before anything is unpacked: sha256 in
+Go's list, Node's `SHASUMS256.txt`, sha512 in .NET's release metadata (its archive rather than
+`dotnet-install.sh`, so it's verified like the rest), and the digest GitHub gives Odin's assets.
+Downloads stream to disk, are unpacked into a staging folder and moved to the state folder's
+`sdks/<kind>/<version>` only when complete, then added like an SDK added by hand, for every
+project; the window's own project is pinned to the SDK it had, as added SDKs come first among the
+defaults. Rust is the exception: rustup's `cargo` and `rustc` are proxies that need `RUSTUP_HOME`,
+which the Rust SDK's environment doesn't set, so a verified `rustup-init` installs into rustup's own
+`~/.cargo` and `~/.rustup` (or `CARGO_HOME` and `RUSTUP_HOME`), where Gleipnir already looks, and an
+existing rustup gets the toolchain added instead.
+
 ## Code intelligence
 
 `LanguageServers` (in `core`, owned by the workspace) runs one server per package and project,
@@ -282,8 +314,30 @@ the same keystroke that typed the character.
 
 A server is *busy* while it reports `$/progress`, and, for servers whose manifest says
 `reports_ready` (rust-analyzer), until it says it's quiescent. Without that, the gaps between its
-loading steps look like readiness, and early requests get empty answers. When an answer is empty
-while the server is busy, the status bar says so instead of "not found". Servers configured through
+loading steps look like readiness, and early requests get empty answers.
+
+What's loading is always visible: the status bar shows a spinner and the first of everything
+features wait on (finding SDKs, installing tools, servers starting or loading the project, indexing
+symbols), with the rest in its tooltip. Navigation that waits on a server says so where it was
+asked for: if the answer takes more than a moment, a small popup at the mouse or caret names what
+it's finding and what the server is still doing, and Esc cancels. An answer that's empty, or an
+error, while the server is starting, installing or busy isn't the final word: the request waits
+for the server's next change of state until it's ready, then asks again (`code_nav/src/waiting.rs`).
+Nothing is asked of a server, and none of its capabilities are believed, until it has answered
+`initialize`: before then it advertises nothing, which read as "this server can't find
+declarations".
+
+A run says what it's waiting for too. Its console notes when it's waiting for the project's SDKs to
+be found, and the Run panel's header shows a spinner, how long it's been going, and, until the
+program prints anything, that it has no output yet and what its language's server is still
+loading, since a test runner can be silent for a long time before its first result while both
+compete for the machine.
+
+Choosers open where they were asked for (`Workspace::chooser_anchor`): at the mouse when a click
+opened them, as for a Run icon or Ctrl+click, and beside the caret when a key did and the choice is
+about the code there, as for Alt+Enter or several declarations. Otherwise, like Run's configuration
+list from its shortcut, they open at the top of the window. A Run icon offers Run and Debug in a
+small menu at the icon. Servers configured through
 `initializationOptions` get them from their manifest; TypeScript uses that to keep tsserver's
 syntax-only server from answering navigation before the project has loaded.
 
@@ -313,6 +367,11 @@ a server can't do something, such as implementations under ols.
 requests, and a state machine for a session's events. It runs the same under test as in the app,
 and `crates/dap/tests/adapters.rs` drives the real adapters with it, building a small program in
 each language, stopping at a breakpoint, reading a local and stepping.
+
+C# programs debug with netcoredbg. Unity's editor is a run target of the `Attach` kind, for what's
+already running: it's always debugged, with an `attach` request its adapter makes, never run.
+DotRush's Mono debugger finds the editor from `Library/EditorInstance.json` and connects to its
+debugger agent on 127.0.0.1, at 56000 plus the editor's process id modulo 1000.
 
 `Debugger` (in `core`, owned by the Debug panel) holds what the window runs:
 

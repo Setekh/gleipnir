@@ -1,0 +1,15 @@
+{
+  "name": "com.primordial.gleipnir",
+  "displayName": "Gleipnir",
+  "version": "0.1.0",
+  "unity": "2021.3",
+  "description": "Gleipnir as Unity's script editor: scripts open in it at their line, and the solution and project files its C# language server reads are kept current as scripts change.",
+  "author": {
+    "name": "Primordial Forge",
+    "url": "https://github.com/primordial-forge/gleipnir"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "com.unity.ide.visualstudio": "2.0.22"
+  }
+}

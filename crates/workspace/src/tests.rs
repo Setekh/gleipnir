@@ -1218,3 +1218,36 @@ fn where_panels_were_dragged_is_kept_with_the_project(cx: &mut TestAppContext) {
     assert!(right.visible);
     assert_eq!(right.active.as_deref(), Some("left"));
 }
+
+#[gpui::test]
+fn choosers_open_where_they_were_asked_for(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[("a.rs", "fn a() {}\nfn b() {}\n")]);
+    let (workspace, cx) = workspace_for(Some(&root), cx);
+    open(&workspace, root.join("a.rs"), cx);
+    let anchor = |beside_caret: bool, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.chooser_anchor(beside_caret, window, cx))
+        })
+    };
+
+    // A click: at the mouse, whatever it's about.
+    let at = point(px(400.), px(300.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    for beside_caret in [true, false] {
+        let bounds = anchor(beside_caret, cx).expect("an anchor at the mouse");
+        assert_eq!(bounds.origin, at);
+    }
+
+    // A key: beside the caret for a choice about the code there, else the window's own place.
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let caret = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .active_editor(cx)
+            .and_then(|e| e.read(cx).caret_bounds(cx))
+    });
+    assert!(caret.is_some());
+    assert_eq!(anchor(true, cx), caret);
+    assert_eq!(anchor(false, cx), None);
+}

@@ -159,6 +159,7 @@ fn bind_all_keys(cx: &mut App) -> Vec<String> {
     gleipnir_debugger_ui::bind_keys(cx);
     gleipnir_git_ui::bind_keys(cx);
     gleipnir_terminal::bind_keys(cx);
+    gleipnir_new_project::bind_keys(cx);
     // Loaded last, so that it overrides the defaults.
     load_user_keymap(&gleipnir_workspace::user_keymap_path(), cx)
 }
@@ -167,8 +168,13 @@ fn main() {
     // `gleipnir mcp` is what coding agents start as Gleipnir's MCP server: a pipe to a window's
     // socket, which must start at once, so it's handled before anything else is set up.
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|first| first == "mcp") {
-        std::process::exit(gleipnir_agent::mcp_main(args.collect()));
+    match args.next().as_ref().and_then(|first| first.to_str()) {
+        Some("mcp") => std::process::exit(gleipnir_agent::mcp_main(args.collect())),
+        Some("--version" | "-V") => {
+            println!("gleipnir {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ => {}
     }
     let target = parse_arguments(std::env::args_os().skip(1));
     let script = std::env::var_os("GLEIPNIR_SCRIPT").map(PathBuf::from);
@@ -255,6 +261,7 @@ fn main() {
                 gleipnir_agent::add_to_workspace(workspace, window, cx);
                 gleipnir_terminal::add_to_workspace(workspace, window, cx);
                 gleipnir_updater::add_to_workspace(workspace, window, cx);
+                gleipnir_new_project::add_to_workspace(workspace, window, cx);
             })));
 
             let window = open_project_window(target.root.clone(), false, cx);
@@ -302,6 +309,7 @@ fn set_menus(cx: &mut App) {
         Menu {
             name: "File".into(),
             items: vec![
+                MenuItem::action("New Project…", gleipnir_new_project::NewProject),
                 MenuItem::action("New", NewFile),
                 MenuItem::action("Open File…", OpenFile),
                 MenuItem::action("Open Folder…", OpenFolder),

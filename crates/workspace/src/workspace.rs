@@ -566,6 +566,28 @@ impl Workspace {
         Some(view)
     }
 
+    /// Where a chooser should pop up, decided as whatever opened it happens: at the mouse if it
+    /// was a click, like a Run icon or Ctrl+click; beside the caret if it was a key and the choice
+    /// is about the code there, like Alt+Enter's; otherwise nothing, for the top of the window.
+    /// Closes the editor's hover and completion, which the chooser would otherwise sit on.
+    pub fn chooser_anchor(
+        &mut self,
+        beside_caret: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        if !window.last_input_was_keyboard() {
+            return Some(Bounds::new(window.mouse_position(), size(px(0.), px(0.))));
+        }
+        if !beside_caret {
+            return None;
+        }
+        self.active_editor(cx)?.update(cx, |editor, cx| {
+            editor.dismiss_popups(cx);
+            editor.caret_bounds(cx)
+        })
+    }
+
     pub fn active_modal<V: ModalView>(&self) -> Option<Entity<V>> {
         self.modal.as_ref()?.view.clone().downcast::<V>().ok()
     }

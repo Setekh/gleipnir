@@ -137,8 +137,9 @@ pub(crate) fn remember_last_project(root: &Path) -> Result<()> {
     write_json(&recent_projects_path(), &recent)
 }
 
-/// How many projects the project menu offers.
-const RECENT_PROJECTS: usize = 15;
+/// How many projects the project menu offers. Tests running at once all open projects, and share
+/// the list, so there it's long enough that one test's projects can't be pushed off it by others'.
+const RECENT_PROJECTS: usize = if cfg!(test) { 10_000 } else { 15 };
 
 fn recent_projects_path() -> PathBuf {
     state_dir().join("recent-projects.json")
