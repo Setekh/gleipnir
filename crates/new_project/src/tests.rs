@@ -194,16 +194,17 @@ fn choosing_a_kind_changes_its_options_and_sdks(cx: &mut TestAppContext) {
     let (options, kind, chosen) = state(&view, cx);
     assert_eq!(options, ["kind"]);
     assert_eq!(kind, Some("rust"));
-    // The one on PATH is offered. Where this machine also has rustup's ~/.cargo, as CI does, that
-    // comes first, as rustup's cargo honours a project's rust-toolchain.toml; the default is
-    // whichever is first.
+    // The one on PATH is offered, among any others this machine has, like rustup's ~/.cargo on
+    // CI. Which is the default depends on those, and on SDKs other tests add to the state they
+    // share, so here it's only one of them.
     let candidates = cx.update(|_, cx| view.read(cx).sdk_candidates(cx));
     let on_path = candidates
         .iter()
         .find(|c| c.root == machine.base.join("rust"))
         .expect("the SDK on PATH");
     assert_eq!(on_path.version.as_deref(), Some("1.91.0"));
-    assert_eq!(chosen, Some(candidates[0].root.clone()));
+    let chosen = chosen.expect("a default SDK");
+    assert!(candidates.iter().any(|c| c.root == chosen), "{chosen:?}");
 
     view.update(cx, |view, cx| view.select_template("typescript", cx));
     let (options, kind, _) = state(&view, cx);
@@ -268,6 +269,8 @@ fn a_rust_project_is_created_on_enter_and_opened_with_its_sdk(cx: &mut TestAppCo
         view.select_template("rust", cx);
         view.set_name("hello", cx);
         view.set_option("kind", OptionValue::Choice("library".into()), cx);
+        // Chosen rather than left to the default, which depends on what the machine has.
+        view.choose_sdk("rust", machine.base.join("rust"), cx);
     });
     cx.simulate_keystrokes("enter");
     run_until(cx, |_| !opens.borrow().is_empty());
