@@ -194,11 +194,16 @@ fn choosing_a_kind_changes_its_options_and_sdks(cx: &mut TestAppContext) {
     let (options, kind, chosen) = state(&view, cx);
     assert_eq!(options, ["kind"]);
     assert_eq!(kind, Some("rust"));
-    assert_eq!(chosen, Some(machine.base.join("rust")), "the one on PATH");
-    // Toolchains rustup installed on this machine may be offered too, after it.
+    // The one on PATH is offered. Where this machine also has rustup's ~/.cargo, as CI does, that
+    // comes first, as rustup's cargo honours a project's rust-toolchain.toml; the default is
+    // whichever is first.
     let candidates = cx.update(|_, cx| view.read(cx).sdk_candidates(cx));
-    assert_eq!(candidates[0].root, machine.base.join("rust"));
-    assert_eq!(candidates[0].version.as_deref(), Some("1.91.0"));
+    let on_path = candidates
+        .iter()
+        .find(|c| c.root == machine.base.join("rust"))
+        .expect("the SDK on PATH");
+    assert_eq!(on_path.version.as_deref(), Some("1.91.0"));
+    assert_eq!(chosen, Some(candidates[0].root.clone()));
 
     view.update(cx, |view, cx| view.select_template("typescript", cx));
     let (options, kind, _) = state(&view, cx);
@@ -240,7 +245,11 @@ fn the_sdk_chooser_offers_what_was_found_and_ways_to_get_more(cx: &mut TestAppCo
     let chooser = cx.debug_bounds("new-project-sdk").expect("the SDK chooser");
     cx.simulate_click(chooser.center(), Modifiers::none());
     let labels = cx.update(|_, cx| view.read(cx).menu_labels(cx));
-    assert!(labels[0].starts_with("1.91.0 · "), "{labels:?}");
+    // The SDK on PATH, among any this machine has installed itself.
+    assert!(
+        labels.iter().any(|l| l.starts_with("1.91.0 · ")),
+        "{labels:?}"
+    );
     assert_eq!(
         &labels[labels.len() - 2..],
         ["Download…", "Add SDK from disk…"]
