@@ -619,3 +619,54 @@ fn test_results_fill_the_run_panel_and_open_what_is_clicked(cx: &mut TestAppCont
     assert_eq!(rerun.name, "test fails");
     assert_eq!(rerun.args, ["--exact", "tests::fails"]);
 }
+
+#[gpui::test]
+fn console_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
+    let (_dir, mut s) = setup(cx);
+    s.open(0);
+    let target = target(&s.root, "echo first line; echo second line");
+    s.cx.update(|_, cx| s.debugger.update(cx, |d, cx| d.start(target, false, cx)));
+    s.wait(|s| s.status() == Some(LaunchStatus::Finished(Some(0))));
+    let workspace = s.workspace.clone();
+    let panel =
+        s.cx.update(|_, cx| workspace.read(cx).panel::<RunPanel>(cx))
+            .unwrap();
+    let console = s.cx.update(|_, cx| panel.read(cx).console().clone());
+    s.wait(|s| {
+        s.cx.update(|_, cx| console.read(cx).shown_text(cx))
+            .contains("second line")
+    });
+    // The first line is the command that ran; the program's output follows it.
+    let text = s.cx.update(|_, cx| console.read(cx).shown_text(cx));
+    let first = text.lines().position(|l| l == "first line").unwrap();
+    let selected = s.cx.update(|_, cx| {
+        console.update(cx, |c, cx| {
+            let from = console::ConsolePoint {
+                line: first,
+                column: 6,
+            };
+            let to = console::ConsolePoint {
+                line: first + 1,
+                column: 6,
+            };
+            // Backwards, as a drag upwards makes it.
+            c.select(to, from, cx);
+            c.selected_text(cx)
+        })
+    });
+    assert_eq!(selected.as_deref(), Some("line\nsecond"));
+
+    // Ctrl+A and Ctrl+C (Cmd on macOS) on the output copy all of it.
+    s.cx.update(|window, cx| {
+        let handle = console.read(cx).output_focus_handle();
+        window.focus(&handle, cx);
+    });
+    let (all, copy) = if cfg!(target_os = "macos") {
+        ("cmd-a", "cmd-c")
+    } else {
+        ("ctrl-a", "ctrl-c")
+    };
+    s.cx.simulate_keystrokes(&format!("{all} {copy}"));
+    let copied = s.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some(text.as_str()));
+}
