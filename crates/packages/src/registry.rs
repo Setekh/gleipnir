@@ -27,6 +27,7 @@ const BUILTIN: &[(&str, &str)] = &[
         "builtin/markdown.toml",
         include_str!("../builtin/markdown.toml"),
     ),
+    ("builtin/unity.toml", include_str!("../builtin/unity.toml")),
 ];
 
 #[derive(Clone, Debug)]
@@ -298,7 +299,8 @@ mod tests {
                 "json",
                 "html",
                 "css",
-                "markdown"
+                "markdown",
+                "unity"
             ]
         );
     }

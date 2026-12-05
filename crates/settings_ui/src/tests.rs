@@ -262,11 +262,13 @@ fn every_package_is_listed_with_its_tools(cx: &mut TestAppContext) {
             "json",
             "html",
             "css",
-            "markdown"
+            "markdown",
+            "unity"
         ]
     );
     assert!(listed[1].1.contains(&"gopls".to_string()) && listed[1].1.contains(&"dlv".to_string()));
-    assert_eq!(listed[4].1, ["csharp-ls"]);
+    assert_eq!(listed[4].1, ["csharp-ls", "netcoredbg"]);
+    assert_eq!(listed[9].1, ["monodbg"]);
     assert_eq!(listed[8].1, ["marksman"]);
 }
 

@@ -884,6 +884,8 @@ impl Debugger {
     }
 
     pub fn start(&mut self, target: RunTarget, debug: bool, cx: &mut Context<Self>) -> LaunchId {
+        // What's already running, like Unity's editor, can only be attached to.
+        let debug = debug || target.kind == gleipnir_packages::RunTargetKind::Attach;
         let settings = self.run_settings(&target.name);
         let target = settings.apply(target);
         // Running the same thing again replaces its tab, stopping it if it's still going.
@@ -2349,7 +2351,25 @@ async fn start_debugging(
     env: &Env,
     cx: &mut gpui::AsyncApp,
 ) {
-    start_debugging_with(this, id, target, env, None, cx).await
+    // A target that's already running is attached to, with what its adapter says.
+    let attach = if target.kind == gleipnir_packages::RunTargetKind::Attach {
+        match adapter_for(&target.package_id)
+            .ok_or_else(|| anyhow!("{} can't be debugged", target.package_id))
+            .and_then(|a| a.debug_launch(target))
+        {
+            Ok(launch) => Some(launch.launch_arguments),
+            Err(error) => {
+                this.update(cx, |this, cx| {
+                    this.fail(id, format!("Can't debug: {error:#}"), cx)
+                })
+                .ok();
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    start_debugging_with(this, id, target, env, attach, cx).await
 }
 
 /// Starts debugging a target, or with `attach` arguments, a process that's already running.

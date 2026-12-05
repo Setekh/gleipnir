@@ -8,6 +8,7 @@ mod panels;
 mod picker;
 mod provider;
 mod rename;
+mod unity;
 
 pub use apply::apply_workspace_edit;
 pub use find_in_files::FindInFiles;
@@ -45,6 +46,8 @@ actions!(
         RestartLanguageServer,
         FindInPath,
         ReplaceInPath,
+        /// Has Unity write the project's solution and project files, which C# reads.
+        WriteUnityProjectFiles,
     ]
 );
 
@@ -124,6 +127,8 @@ pub fn add_to_workspace(
     workspace.register_action(|w, _: &ShowProblems, window, cx| {
         w.toggle_panel(PROBLEMS_PANEL, window, cx)
     });
+    workspace
+        .register_action(|w, _: &WriteUnityProjectFiles, _, cx| unity::write_project_files(w, cx));
     workspace.register_action(|w, _: &RestartLanguageServer, _, cx| {
         let Some(buffer) = active_buffer(w, cx) else {
             return;
@@ -186,6 +191,9 @@ fn attach(
     });
     servers.update(cx, |servers, cx| servers.register_buffer(&buffer, cx));
     editor.update(cx, |editor, cx| editor.refresh_annotations(cx));
+    if let Some(path) = buffer.read(cx).path().map(PathBuf::from) {
+        unity::offer_project_files(workspace, &path, window, cx);
+    }
     // Hints and semantic colors are asked for again when the file's server changes state, as
     // a server answers emptily until it's loaded the project.
     let weak_editor = editor.downgrade();

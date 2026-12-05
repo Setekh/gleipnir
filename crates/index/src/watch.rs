@@ -14,6 +14,20 @@ const QUIET_PERIOD: Duration = Duration::from_millis(60);
 /// Reports at least this often, so that something like a long build can't delay updates forever.
 const MAX_DELAY: Duration = Duration::from_millis(400);
 
+/// Whether an event means something changed. Linux also reports files being opened and read, and
+/// passing those on would be a loop: a language server told a file changed reads it, and its
+/// reading would be reported as another change, without end.
+fn is_change(kind: &notify::EventKind) -> bool {
+    use notify::event::{AccessKind, AccessMode, EventKind};
+    match kind {
+        // A file closed after writing is the end of a write, which can come without a modify
+        // event of its own.
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+        EventKind::Access(_) => false,
+        _ => true,
+    }
+}
+
 /// Stops watching when dropped.
 pub struct ProjectWatcher {
     _watcher: RecommendedWatcher,
@@ -27,7 +41,9 @@ pub fn watch(root: &Path) -> Result<(ProjectWatcher, mpsc::UnboundedReceiver<Vec
     let (batch_tx, batch_rx) = mpsc::unbounded();
 
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event {
+        if let Ok(event) = event
+            && is_change(&event.kind)
+        {
             for path in event.paths {
                 // A failed send means we're shutting down.
                 raw_tx.send(path).ok();
@@ -77,7 +93,9 @@ pub fn watch_dirs() -> Result<(DirWatcher, mpsc::UnboundedReceiver<Vec<PathBuf>>
     let (raw_tx, raw_rx) = std_mpsc::channel::<PathBuf>();
     let (batch_tx, batch_rx) = mpsc::unbounded();
     let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        if let Ok(event) = event {
+        if let Ok(event) = event
+            && is_change(&event.kind)
+        {
             for path in event.paths {
                 raw_tx.send(path).ok();
             }
@@ -189,6 +207,47 @@ mod tests {
 
         fs::remove_file(&file).unwrap();
         assert!(wait_for(&mut rx, &file), "deletion");
+    }
+
+    /// The next batch within a time, if one comes.
+    fn next_batch(
+        rx: &mut mpsc::UnboundedReceiver<Vec<PathBuf>>,
+        within: Duration,
+    ) -> Option<Vec<PathBuf>> {
+        futures::executor::block_on(async {
+            let timeout = Box::pin(async move {
+                let (tx, rx) = futures::channel::oneshot::channel::<()>();
+                thread::spawn(move || {
+                    thread::sleep(within);
+                    tx.send(()).ok();
+                });
+                rx.await.ok();
+            });
+            match futures::future::select(rx.next(), timeout).await {
+                futures::future::Either::Left((batch, _)) => batch,
+                futures::future::Either::Right(_) => None,
+            }
+        })
+    }
+
+    #[test]
+    fn reading_files_is_not_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let file = root.join("read.cs");
+        fs::write(&file, "class A {}").unwrap();
+        let (_watcher, mut rx) = watch(&root).unwrap();
+        thread::sleep(Duration::from_millis(200));
+        // Whatever the write above still echoes, let it pass.
+        while next_batch(&mut rx, Duration::from_millis(500)).is_some() {}
+        for _ in 0..5 {
+            assert_eq!(fs::read_to_string(&file).unwrap(), "class A {}");
+        }
+        let reported = next_batch(&mut rx, Duration::from_millis(800));
+        assert_eq!(reported, None, "reading reported as a change");
+        // A real change still is one.
+        fs::write(&file, "class B {}").unwrap();
+        assert!(wait_for(&mut rx, &file));
     }
 
     #[test]

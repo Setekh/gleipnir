@@ -167,8 +167,13 @@ fn main() {
     // `gleipnir mcp` is what coding agents start as Gleipnir's MCP server: a pipe to a window's
     // socket, which must start at once, so it's handled before anything else is set up.
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|first| first == "mcp") {
-        std::process::exit(gleipnir_agent::mcp_main(args.collect()));
+    match args.next().as_ref().and_then(|first| first.to_str()) {
+        Some("mcp") => std::process::exit(gleipnir_agent::mcp_main(args.collect())),
+        Some("--version" | "-V") => {
+            println!("gleipnir {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ => {}
     }
     let target = parse_arguments(std::env::args_os().skip(1));
     let script = std::env::var_os("GLEIPNIR_SCRIPT").map(PathBuf::from);

@@ -128,6 +128,11 @@ The grammars' highlight queries need care, as they were written for different ed
   blocks. The text in each block, with its emphasis, code and links, has a grammar of its own,
   which highlighting parses over each block in view, in place, so its positions are the
   document's, and paints over the block's colours.
+- **File watching reports changes, not reads.** Linux's inotify also says when files are opened
+  and read, and passing those on was a loop: a language server told a file changed read it, and
+  the read came back as another change. On a Unity project that grew csharp-ls by gigabytes a
+  minute. `GLEIPNIR_LSP_LOG=<file>` traces every message to and from the servers, for finding
+  such things.
 - **Markup languages map onto the same colours.** A JSON key is a property, CSS's at-rules are
   keywords, and Markdown's headings, code, links and emphasis take keyword, string, label and
   parameter colours, so themes need nothing new.
@@ -313,6 +318,11 @@ a server can't do something, such as implementations under ols.
 requests, and a state machine for a session's events. It runs the same under test as in the app,
 and `crates/dap/tests/adapters.rs` drives the real adapters with it, building a small program in
 each language, stopping at a breakpoint, reading a local and stepping.
+
+C# programs debug with netcoredbg. Unity's editor is a run target of the `Attach` kind, for what's
+already running: it's always debugged, with an `attach` request its adapter makes, never run.
+DotRush's Mono debugger finds the editor from `Library/EditorInstance.json` and connects to its
+debugger agent on 127.0.0.1, at 56000 plus the editor's process id modulo 1000.
 
 `Debugger` (in `core`, owned by the Debug panel) holds what the window runs:
 

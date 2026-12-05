@@ -16,6 +16,26 @@ pairs = ["()", "[]", "{}", "\"\"", "''"]
 [server]
 tool = "csharp-ls"
 
+# netcoredbg, Samsung's open-source debugger for .NET, as VS Code's isn't licensed for other editors.
+[debugger]
+tool = "netcoredbg"
+args = ["--interpreter=vscode"]
+transport = "stdio"
+adapter_id = "coreclr"
+
+[tool.netcoredbg]
+binary = "netcoredbg"
+
+[tool.netcoredbg.install]
+kind = "download"
+version = "3.2.0-1092"
+binary = "netcoredbg/netcoredbg"
+assets = [
+    { platform = "macos-aarch64", format = "zip", url = "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-osx-arm64.zip", sha256 = "f4fa33b3ff874910cc184b4bb3b9c56d0abdf5c6521cee0b144d7c6e4a6e59ea" },
+    { platform = "linux-aarch64", format = "tar.gz", url = "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-linux-arm64.tar.gz", sha256 = "065ff49badec8a695dbea2de6ab6a330c774a191e426a217ab8cc05250627ccb" },
+    { platform = "linux-x86_64", format = "tar.gz", url = "https://github.com/Samsung/netcoredbg/releases/download/3.2.0-1092/netcoredbg-linux-amd64.tar.gz", sha256 = "080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa" },
+]
+
 [tool.csharp-ls]
 binary = "csharp-ls"
 # Where `dotnet tool install --global` puts it.
