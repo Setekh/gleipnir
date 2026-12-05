@@ -37,6 +37,8 @@ actions!(
     workspace,
     [
         Quit,
+        /// Which Gleipnir this is: version, commit and program.
+        About,
         OpenFile,
         OpenFolder,
         NewFile,
@@ -62,6 +64,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 
 pub fn bind_keys(cx: &mut App) {
     image_view::bind_keys(cx);
+    crate::about::bind_keys(cx);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
@@ -2698,6 +2701,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::open_file_prompt))
             .on_action(cx.listener(Self::open_folder_prompt))
+            .on_action(cx.listener(|this, _: &About, window, cx| this.show_about(window, cx)))
             .on_action(cx.listener(Self::hide_active_dock))
             .on_action(cx.listener(|this, _: &NewFile, window, cx| this.new_untitled(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| {

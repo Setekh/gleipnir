@@ -479,6 +479,11 @@ for the compositor's title bar instead. The branch's menu lists local
 branches, then remote ones, most recently committed to first, and switches with `git switch`,
 which refuses rather than lose uncommitted work; its message is shown as it is.
 
+About Gleipnir, in the app menu (File on Linux), shows the version, the commit it was built from
+(recorded by the workspace crate's build script), and the path of the program that's running, so
+it's clear which of several installed copies is open. `gleipnir --version` prints the same
+version and commit.
+
 ### Settings
 
 `Settings` (in `packages`, as plain data) is read from `settings.json` with a default for every

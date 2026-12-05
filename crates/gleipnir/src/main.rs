@@ -171,7 +171,7 @@ fn main() {
     match args.next().as_ref().and_then(|first| first.to_str()) {
         Some("mcp") => std::process::exit(gleipnir_agent::mcp_main(args.collect())),
         Some("--version" | "-V") => {
-            println!("gleipnir {}", env!("CARGO_PKG_VERSION"));
+            println!("gleipnir {}", gleipnir_workspace::version_string());
             return;
         }
         _ => {}
@@ -299,6 +299,8 @@ fn set_menus(cx: &mut App) {
         Menu {
             name: "Gleipnir".into(),
             items: vec![
+                MenuItem::action("About Gleipnir", gleipnir_workspace::About),
+                MenuItem::separator(),
                 MenuItem::action("Settings…", gleipnir_settings_ui::OpenSettings),
                 MenuItem::action("Check for Updates…", gleipnir_updater::CheckForUpdates),
                 MenuItem::separator(),

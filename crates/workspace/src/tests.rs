@@ -1251,3 +1251,31 @@ fn choosers_open_where_they_were_asked_for(cx: &mut TestAppContext) {
     assert_eq!(anchor(true, cx), caret);
     assert_eq!(anchor(false, cx), None);
 }
+
+#[gpui::test]
+fn about_says_which_gleipnir_this_is(cx: &mut TestAppContext) {
+    let (workspace, cx) = workspace_for(None, cx);
+    cx.dispatch_action(About);
+    let lines = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .active_modal::<AboutDialog>()
+            .map(|about| about.read(cx).lines().to_vec())
+    });
+    let lines = lines.expect("the About dialog");
+    let value = |label: &str| {
+        lines
+            .iter()
+            .find(|(l, _)| *l == label)
+            .map(|(_, v)| v.clone())
+            .unwrap()
+    };
+    assert_eq!(value("Version"), env!("CARGO_PKG_VERSION"));
+    assert!(!value("Commit").is_empty());
+    assert!(
+        value("Program").contains("workspace"),
+        "the test binary's own path"
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(cx.update(|_, cx| workspace.read(cx).active_modal::<AboutDialog>().is_none()));
+}
