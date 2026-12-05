@@ -9,6 +9,41 @@
 mod breakpoints;
 mod process;
 mod test_runs;
+
+/// Whether a change to a path can change the run configurations: a source file of a language that
+/// has them, a manifest, or anything removed, like a moved file's old place. Build output, which
+/// churns while building, never does.
+fn affects_targets(path: &Path) -> bool {
+    const OUTPUT: &[&str] = &[
+        "target",
+        "node_modules",
+        "build",
+        "dist",
+        "bin",
+        "obj",
+        ".git",
+    ];
+    if path
+        .components()
+        .any(|c| OUTPUT.contains(&c.as_os_str().to_string_lossy().as_ref()))
+    {
+        return false;
+    }
+    if !path.exists() {
+        return true;
+    }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    const MANIFESTS: &[&str] = &["Cargo.toml", "package.json", "go.mod"];
+    const SOURCES: &[&str] = &[
+        "odin", "go", "rs", "ts", "tsx", "mts", "js", "jsx", "mjs", "cs",
+    ];
+    MANIFESTS.contains(&name.as_ref())
+        || name.ends_with(".csproj")
+        || path
+            .extension()
+            .is_some_and(|e| SOURCES.contains(&e.to_string_lossy().as_ref()))
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -119,6 +154,8 @@ const CONSOLE_LINES: usize = 20_000;
 const KEPT_LAUNCHES: usize = 8;
 /// How long a launch waits for the project's toolchains to be found.
 const TOOLCHAIN_WAIT: Duration = Duration::from_secs(30);
+/// How long after files change to look for run configurations again.
+const TARGET_REFRESH_DELAY: Duration = Duration::from_millis(500);
 /// How long a debug session gets to end politely before it's dropped.
 const STOP_GRACE: Duration = Duration::from_secs(3);
 
@@ -593,6 +630,11 @@ impl Debugger {
     /// Files changed on disk, perhaps by another program. Breakpoints in an open file follow its
     /// buffer as it reloads; in a file that isn't open, they follow a diff of the old text and new.
     pub fn files_changed(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        // Run configurations come from the files, so a moved `main`, a new package or an edited
+        // manifest changes what there is to run.
+        if paths.iter().any(|path| affects_targets(path)) {
+            self.refresh_targets_soon(cx);
+        }
         for path in paths {
             if self.breakpoints.in_file(path).is_empty() {
                 continue;
@@ -712,6 +754,18 @@ impl Debugger {
 
     pub fn targets(&self) -> &[RunTarget] {
         &self.targets
+    }
+
+    /// Finds what the project can run again after a moment, so a burst of changes, like a
+    /// branch switch, scans once.
+    pub fn refresh_targets_soon(&mut self, cx: &mut Context<Self>) {
+        if self.root.is_none() {
+            return;
+        }
+        self._targets_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TARGET_REFRESH_DELAY).await;
+            this.update(cx, |this, cx| this.refresh_targets(cx)).ok();
+        }));
     }
 
     /// Finds what the project can run again, in the background.

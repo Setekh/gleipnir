@@ -950,3 +950,43 @@ fn a_test_run_fills_its_results_finds_its_tests_and_reruns_the_failed(cx: &mut T
         );
     });
 }
+
+#[gpui::test]
+fn run_configurations_follow_a_main_that_moves(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join("BottleCap");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("main.odin"),
+        "package main\n\nmain :: proc() {\n}\n",
+    )
+    .unwrap();
+    let launcher: AdapterLauncher = Rc::new(|_, _, _| anyhow::bail!("no debugging here"));
+    let env = gleipnir_packages::Env::from_pairs([("PATH", "/usr/bin:/bin")]);
+    let toolchains = cx.new(|cx| {
+        Toolchains::with_environment(None, env, std::env::temp_dir().join("no-tools"), cx)
+    });
+    let debugger =
+        cx.new(|cx| Debugger::with_launcher(Some(root.clone()), toolchains, launcher, cx));
+    let names = |cx: &mut TestAppContext| -> Vec<String> {
+        debugger.read_with(cx, |d, _| {
+            d.targets()
+                .iter()
+                .filter(|t| t.package_id == "odin")
+                .map(|t| t.name.clone())
+                .collect()
+        })
+    };
+    wait(cx, |cx| names(cx) == ["BottleCap"]);
+
+    // Moved into src, as dragging it there in the tree does.
+    let (from, to) = (root.join("main.odin"), root.join("src/main.odin"));
+    std::fs::rename(&from, &to).unwrap();
+    debugger.update(cx, |d, cx| d.files_changed(&[from, to], cx));
+    wait(cx, |cx| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        names(cx) == ["src"]
+    });
+}
