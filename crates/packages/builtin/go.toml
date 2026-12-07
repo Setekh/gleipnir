@@ -53,5 +53,7 @@ detect = [
     "glob:/usr/local/Cellar/go/*/libexec",
     "dir:/usr/lib/go",
     "glob:~/sdk/go*",
+    "glob:~/.local/share/mise/installs/go/*",
+    "glob:~/.asdf/installs/golang/*/go",
 ]
 env = { GOROOT = "{sdk}", PATH = "{sdk}/bin:{PATH}" }
