@@ -25,7 +25,7 @@ pub trait Panel: Focusable + Render + 'static {
     fn restore_state(&mut self, _: serde_json::Value, _: &mut Window, _: &mut Context<Self>) {}
     /// Whether the panel opens again with the window if it was showing when it closed. One whose
     /// contents don't come back would only open empty.
-    fn reopens(&self) -> bool {
+    fn reopens(&self, _: &App) -> bool {
         true
     }
     /// A description for tests and the end-to-end driver, which can be more than what's saved.
@@ -73,7 +73,7 @@ impl<T: Panel> PanelHandle for Entity<T> {
         self.update(cx, |panel, cx| panel.restore_state(state, window, cx));
     }
     fn reopens(&self, cx: &App) -> bool {
-        self.read(cx).reopens()
+        self.read(cx).reopens(cx)
     }
 }
 

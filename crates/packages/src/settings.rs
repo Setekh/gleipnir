@@ -18,6 +18,22 @@ pub struct Settings {
     pub tests: TestSettings,
     pub diff: DiffSettings,
     pub updates: UpdateSettings,
+    pub agents: AgentSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentSettings {
+    /// Whether closing an agent's tab, which ends its session for good, asks first.
+    pub confirm_close: bool,
+}
+
+impl Default for AgentSettings {
+    fn default() -> Self {
+        Self {
+            confirm_close: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,6 +140,11 @@ pub struct EditorSettings {
     pub local_model: bool,
     /// Which model, by name.
     pub suggestion_model: String,
+    /// Whether changed files save by themselves, once typing pauses and when Gleipnir loses focus.
+    pub auto_save: bool,
+    /// Whether auto-save waits for a file to be free of errors: none in its syntax, and none its
+    /// language server reports. Saving by hand always saves.
+    pub auto_save_only_without_errors: bool,
 }
 
 impl Default for EditorSettings {
@@ -139,6 +160,8 @@ impl Default for EditorSettings {
             suggestion_min_score: 0.5,
             local_model: true,
             suggestion_model: "Qwen2.5-Coder 0.5B".into(),
+            auto_save: true,
+            auto_save_only_without_errors: false,
         }
     }
 }

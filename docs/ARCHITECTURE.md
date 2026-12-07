@@ -325,6 +325,11 @@ catches its document up: if the server's copy is behind, the whole text goes fir
 events it already covered are skipped by version. That's what lets the editor ask for completion in
 the same keystroke that typed the character.
 
+A buffer that reloads because another program changed its file (an agent in the terminal, a
+formatter, a checkout) tells its servers it was saved, with the text when they ask for it. Some
+servers, ols among them, re-read what a file declares only on save; without that, Ctrl+click on
+something an agent just added to an open file found nothing.
+
 A server is *busy* while it reports `$/progress`, and, for servers whose manifest says
 `reports_ready` (rust-analyzer), until it says it's quiescent. Without that, the gaps between its
 loading steps look like readiness, and early requests get empty answers.
@@ -460,10 +465,21 @@ fall behind and show nothing until typing stopped. tsserver loads a project, and
 on its first completion, which takes seconds in a monorepo, so servers marked `warm_up` are asked
 once as the first file opens and show as loading the project until they answer.
 
+### Projects
+
+Manage Projects… (File menu, or the project menu) lists the projects opened before, the window's
+own first: open one, rename it (F2), which only changes what it's called in Gleipnir, or take it
+off the list (Delete), which keeps its saved layout for when it's opened again. Names are kept in
+`project-names.json` in the state folder, read once into a global, and every window's title is
+redrawn when one changes. A window with no project shows the same list in its empty pane, as
+IntelliJ's Welcome screen, and opening a project from there replaces the window. The recent list is
+changed under a lock and state files are written through a temporary file of each writer's own, so
+windows (or tests) saving at once never lose one another's changes.
+
 ### Main toolbar
 
 The OS title bar is replaced by IntelliJ's main toolbar, drawn by the workspace: the project, whose
-menu lists recent projects; the Git branch, read from `.git/HEAD` and polled; and items features
+menu lists recent projects and Manage Projects…; the Git branch, read from `.git/HEAD` and polled; and items features
 add, ordered by a number: the run configuration with Run, Debug and Stop, Search Everywhere and
 Settings. On macOS the window's buttons sit over its left end, gpui is told the app owns dragging
 the title bar, and empty parts of the bar move or zoom the window. On Linux the window asks for
@@ -495,6 +511,15 @@ as it draws. The Settings screen lists each setting as data, with a label, a des
 control (a switch, a stepper or a choice), which is what its search runs over. Shortcuts added on
 its Keymap page are appended to `keymap.conf` and bound at once; removing one rebinds every key from
 the defaults, as gpui can't take a binding back alone.
+
+Auto-save (on by default) lives in `BufferStore`, which watches every buffer it opens: any change
+to one, including fresh diagnostics or a finished parse, restarts a one-second wait, and only the
+wait after the latest change saves (`auto_save::verdict` decides). The workspace saves every changed
+file when its window loses focus. With "only when there are no errors", a file with syntax errors,
+or with errors its language server reported for the text as it is, waits. A server that hasn't
+reported on the latest text gets two more seconds; after that the syntax decides alone, since some
+servers (ols, cargo check) report only on save and their old errors would otherwise hold a fixed
+file back forever.
 
 `settings.json` and the themes folder are looked at once a second (a few file times), and read again
 when they change, so they can be changed by hand or by an AI agent and the window follows.
@@ -617,6 +642,17 @@ and its service. Agents' tabs are in their own tool window on the right, Agents 
 strip, as `AgentsPanel` around a `TerminalPanel`), which offers the agents when it's empty rather
 than starting one.
 
+Agents' tabs last until they're closed. An agent that can be given a session id and resume it
+(`Agent::sessions`; Claude Code's `--session-id` and `--resume`) is started under a random UUID
+Gleipnir keeps, and the Agents window saves its tabs' agents and sessions with the project's
+layout. When the project opens again they wait until the window shows, or an agent is asked for,
+then start with `--resume <id>`. A session the agent never saved, as when nothing was asked in it,
+fails to resume at once; the shell script then clears the screen and starts it afresh under the
+same id, while a failure after a few seconds is the session's own end. Codex picks its own ids, so
+its tabs don't come back. Closing an agent's tab (its ×, or Close Terminal with it focused) asks
+first, as that's the end of it, with "Don't show this again", which is `agents.confirm_close` in
+Settings › Appearance.
+
 Using Claude Code this way is what Anthropic documents: its legal and compliance page allows "an
 end user … signing in to the unmodified Claude Code binary with their own Claude subscription",
 and its VS Code page says to "run `claude` in the editor's integrated terminal" where there's no
@@ -640,6 +676,14 @@ says something, and tabs or spaces it doesn't mention come from EditorConfig, as
 JavaScript configs (`prettier.config.js` and the like) are run with Node, as Prettier does, and
 remembered until they change; a project's are run in the background as it opens, so opening a file
 doesn't wait. Changing any of these files re-indents the open files.
+
+Typing indents as IntelliJ's smart indent does (`text/src/ops.rs`). Enter keeps the line's
+indentation, a level deeper after an opening bracket; on a blank line, which has none, it's the
+indentation the code calls for: the last line with something on it, a level deeper if that ends
+with an opening bracket, a level shallower for a line starting with a closing one. Tab with the
+cursor in a line's indentation, short of that, goes straight there (moving any code on the line
+with it); at or past it, Tab indents a step. Reformat Code (Ctrl+Alt+L, Cmd+Alt+L on macOS) formats
+the whole file with its language server, as one undo step.
 
 ### Updates
 

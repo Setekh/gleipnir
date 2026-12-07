@@ -2,7 +2,8 @@
 //! folder unless started for something else, with a + to open another. A tab whose shell exits
 //! closes; one running a program says it ended, and keeps its output.
 
-use crate::agents::{AGENTS, Agent, agent_launch};
+use crate::agents::{AGENTS, Agent, AgentSession, agent_launch, new_session_id};
+use crate::close_prompt::CloseAgentPrompt;
 use crate::session::{Launch, Session, SessionEvent};
 use crate::view::{OpenLocation, TerminalView};
 use gleipnir_ui::{Icon, Theme};
@@ -11,6 +12,7 @@ use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Subscription, WeakEntity, Window, div,
     prelude::*, px, svg,
 };
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub const TERMINAL_PANEL: &str = "terminal";
@@ -39,6 +41,8 @@ struct Tab {
     shell: bool,
     /// The agent it runs, if it's an agent's tab.
     agent: Option<&'static str>,
+    /// The agent's session, for one that can resume it: the tab comes back with it.
+    session: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -53,6 +57,23 @@ pub struct TerminalPanel {
     error: Option<String>,
     /// A shell's on its way, opened when the panel first shows with none.
     starting: bool,
+    /// Agents' tabs from before, started again when the panel first shows.
+    pending: Vec<SavedAgentTab>,
+    /// The session of the tab that was in front, among them.
+    pending_active: Option<String>,
+}
+
+/// An agent's tab, as it's remembered between sessions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedAgentTab {
+    pub agent: String,
+    pub session: String,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SavedAgents {
+    tabs: Vec<SavedAgentTab>,
+    active: Option<String>,
 }
 
 impl TerminalPanel {
@@ -69,6 +90,110 @@ impl TerminalPanel {
             focus_handle: cx.focus_handle(),
             error: None,
             starting: false,
+            pending: Vec::new(),
+            pending_active: None,
+        }
+    }
+
+    pub fn workspace(&self) -> &WeakEntity<Workspace> {
+        &self.workspace
+    }
+
+    /// Whether agents' tabs from before are waiting to start.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// How to start the agents' tabs from before, each resuming its session.
+    pub fn pending_launches(
+        &self,
+        workspace: &Workspace,
+        cx: &App,
+    ) -> Vec<(&'static Agent, String, Launch)> {
+        self.pending
+            .iter()
+            .filter_map(|saved| {
+                let agent = AGENTS.iter().find(|a| a.id == saved.agent)?;
+                let session = AgentSession::Resume(&saved.session);
+                let launch = agent_launch(agent, workspace, Some(session), cx);
+                Some((agent, saved.session.clone(), launch))
+            })
+            .collect()
+    }
+
+    /// Starts the agents' tabs from before, as `pending_launches` says, the one in front last
+    /// shown.
+    pub fn start_pending(
+        &mut self,
+        launches: Vec<(&'static Agent, String, Launch)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending.clear();
+        let active = self.pending_active.take();
+        let mut front = None;
+        for (agent, session, launch) in launches {
+            if self.open(launch, false, window, cx).is_some() {
+                let index = self.tabs.len() - 1;
+                if active.as_ref() == Some(&session) {
+                    front = Some(index);
+                }
+                let tab = &mut self.tabs[index];
+                tab.agent = Some(agent.id);
+                tab.session = Some(session);
+            }
+        }
+        if let Some(index) = front {
+            self.activate(index, window, cx);
+        }
+        self.save_soon(cx);
+    }
+
+    /// Starts the agents' tabs from before, if there are any, as the panel shows.
+    fn start_pending_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return;
+        };
+        let launches = self.pending_launches(workspace.read(cx), cx);
+        self.start_pending(launches, window, cx);
+    }
+
+    fn saved_agents(&self) -> SavedAgents {
+        if !self.pending.is_empty() {
+            return SavedAgents {
+                tabs: self.pending.clone(),
+                active: self.pending_active.clone(),
+            };
+        }
+        let tabs = self
+            .tabs
+            .iter()
+            .filter_map(|tab| {
+                Some(SavedAgentTab {
+                    agent: tab.agent?.to_string(),
+                    session: tab.session.clone()?,
+                })
+            })
+            .collect();
+        let active = self.tabs.get(self.active).and_then(|t| t.session.clone());
+        SavedAgents { tabs, active }
+    }
+
+    fn restore_agents(&mut self, saved: SavedAgents) {
+        if self.tabs.is_empty() {
+            self.pending = saved.tabs;
+            self.pending_active = saved.active;
+        }
+    }
+
+    /// The workspace saves its layout, which holds the agents' tabs, after a change to them.
+    fn save_soon(&self, cx: &mut Context<Self>) {
+        if self.kind != PanelKind::Agents {
+            return;
+        }
+        if let Some(workspace) = self.workspace.upgrade() {
+            // Deferred, as this can run while the workspace is mid-update.
+            cx.defer(move |cx| workspace.update(cx, |workspace, cx| workspace.schedule_save(cx)));
         }
     }
 
@@ -97,32 +222,45 @@ impl TerminalPanel {
 
     /// Shows an agent's tab, opening one if it has none, as Claude Code's IntelliJ plugin does.
     /// Started as `launch` says, if given; else as the workspace says, which mustn't be busy.
+    /// A new session's id goes with `launch`, for an agent that takes one.
     pub fn open_agent(
         &mut self,
         agent: &Agent,
-        launch: Option<Launch>,
+        launch: Option<(Launch, Option<String>)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_pending() {
+            self.start_pending_now(window, cx);
+        }
         if let Some(index) = self.tabs.iter().position(|t| {
             t.agent == Some(agent.id) && t.view.read(cx).session().read(cx).exited().is_none()
         }) {
             self.activate(index, window, cx);
             return;
         }
-        let launch = match launch {
-            Some(launch) => launch,
+        let (launch, session) = match launch {
+            Some(start) => start,
             None => {
                 let Some(workspace) = self.workspace.upgrade() else {
                     return;
                 };
-                agent_launch(agent, workspace.read(cx), cx)
+                let session = new_session_id(agent);
+                let launch = agent_launch(
+                    agent,
+                    workspace.read(cx),
+                    session.as_deref().map(AgentSession::New),
+                    cx,
+                );
+                (launch, session)
             }
         };
         if self.open(launch, false, window, cx).is_some()
             && let Some(tab) = self.tabs.last_mut()
         {
             tab.agent = Some(agent.id);
+            tab.session = session;
+            self.save_soon(cx);
         }
     }
 
@@ -131,10 +269,13 @@ impl TerminalPanel {
     pub fn send_to_agent(
         &mut self,
         reference: &str,
-        launch: Launch,
+        launch: (Launch, Option<String>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_pending() {
+            self.start_pending_now(window, cx);
+        }
         let running =
             |t: &Tab| t.agent.is_some() && t.view.read(cx).session().read(cx).exited().is_none();
         let index = match self.tabs.get(self.active).filter(|t| running(t)) {
@@ -246,6 +387,7 @@ impl TerminalPanel {
             view: view.clone(),
             shell,
             agent: None,
+            session: None,
             _subscriptions: subscriptions,
         });
         self.active = self.tabs.len() - 1;
@@ -254,11 +396,53 @@ impl TerminalPanel {
         Some(view)
     }
 
-    fn close(&mut self, view: &Entity<TerminalView>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes a tab as its × asks: an agent's, which ends its session for good, only once the
+    /// person says so, unless they've said not to ask.
+    pub fn request_close(
+        &mut self,
+        view: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.iter().find(|t| &t.view == view) else {
+            return;
+        };
+        let asks = gleipnir_core::settings(cx).agents.confirm_close;
+        let agent = tab.agent.and_then(|id| AGENTS.iter().find(|a| a.id == id));
+        let Some(agent) = agent.filter(|_| asks) else {
+            self.close(view, window, cx);
+            return;
+        };
+        let panel = cx.entity().downgrade();
+        let view = view.clone();
+        let resumable = tab.session.is_some();
+        let name = agent.name;
+        // Afterwards, as this can be the workspace's own doing, from a key.
+        let workspace = self.workspace.clone();
+        window.defer(cx, move |window, cx| {
+            workspace
+                .update(cx, |workspace, cx| {
+                    workspace.toggle_modal(window, cx, move |_, cx| {
+                        CloseAgentPrompt::new(name, resumable, panel, view, cx)
+                    });
+                })
+                .ok();
+        });
+    }
+
+    pub(crate) fn close(
+        &mut self,
+        view: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(index) = self.tabs.iter().position(|t| &t.view == view) else {
             return;
         };
-        self.tabs.remove(index);
+        let removed = self.tabs.remove(index);
+        if removed.session.is_some() {
+            self.save_soon(cx);
+        }
         self.active = self.active.min(self.tabs.len().saturating_sub(1));
         match self.tabs.get(self.active) {
             Some(tab) => window.focus(&tab.view.focus_handle(cx), cx),
@@ -392,9 +576,20 @@ impl Panel for AgentsPanel {
     fn debug_state(&self, cx: &App) -> serde_json::Value {
         self.inner.read(cx).state(cx)
     }
-    /// Agents aren't started again with the window, so it would open empty.
-    fn reopens(&self) -> bool {
-        false
+    /// The agents' tabs that can resume their sessions, which come back with the window.
+    fn save_state(&self, cx: &App) -> serde_json::Value {
+        serde_json::to_value(self.inner.read(cx).saved_agents()).unwrap_or_default()
+    }
+    fn restore_state(&mut self, state: serde_json::Value, _: &mut Window, cx: &mut Context<Self>) {
+        if let Ok(saved) = serde_json::from_value::<SavedAgents>(state) {
+            self.inner
+                .update(cx, |inner, _| inner.restore_agents(saved));
+        }
+    }
+    /// Only with tabs to show: agents never start unasked, so it would open empty.
+    fn reopens(&self, cx: &App) -> bool {
+        let inner = self.inner.read(cx);
+        inner.has_pending() || inner.tabs.iter().any(|t| t.agent.is_some())
     }
 }
 
@@ -423,6 +618,16 @@ impl Render for TerminalPanel {
         let theme = cx.global::<Theme>().clone();
         // Shown with nothing in it, as when the window opens with it showing: a shell starts.
         // An agent never starts unasked; the Agents window offers them instead.
+        // Agents' tabs from before start once the window shows them.
+        if self.kind == PanelKind::Agents && self.has_pending() && !self.starting {
+            self.starting = true;
+            cx.defer_in(window, |this, window, cx| {
+                this.starting = false;
+                if this.has_pending() {
+                    this.start_pending_now(window, cx);
+                }
+            });
+        }
         if self.kind == PanelKind::Terminal
             && self.tabs.is_empty()
             && self.error.is_none()
@@ -479,9 +684,10 @@ impl Render for TerminalPanel {
                                 .size(px(10.))
                                 .text_color(theme.text_faint),
                         )
+                        .debug_selector(move || format!("terminal-tab-close-{index}"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
-                            this.close(&view, window, cx);
+                            this.request_close(&view, window, cx);
                         })),
                 )
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))

@@ -2,6 +2,7 @@
 
 mod decorations;
 mod title_bar;
+pub(crate) use title_bar::{NEW_PROJECT_ACTION, initials};
 pub use title_bar::{TITLE_BAR_HEIGHT, TitleSide, current_branch, list_branches, title_button};
 
 use crate::actions_list::list_actions;
@@ -65,6 +66,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 pub fn bind_keys(cx: &mut App) {
     image_view::bind_keys(cx);
     crate::about::bind_keys(cx);
+    crate::projects::bind_keys(cx);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
@@ -221,6 +223,8 @@ pub struct Workspace {
     /// What the empty pane suggests, which features add to: a label, and the action whose shortcut
     /// to show, or fixed text for gestures that aren't key bindings.
     empty_hints: Vec<(&'static str, EmptyHint)>,
+    /// In a window with no project, the projects opened before, to pick one.
+    welcome: Option<Entity<crate::ProjectsView>>,
     /// Run on every editor as it's created, by features that attach to editors.
     editor_hooks: Vec<EditorHook>,
     /// Extra things on the right of the status bar, before the cursor position.
@@ -312,9 +316,21 @@ impl Workspace {
         // A changed SDK choice is part of the project's saved state.
         cx.observe(&toolchains, |this, _, cx| this.schedule_save(cx))
             .detach();
+        // Auto-save saves every changed file when the window loses focus, as to run something.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.store.update(cx, |store, cx| store.auto_save_all(cx));
+            }
+        })
+        .detach();
         // Servers start lazily, when a file of theirs is registered by whatever shows code insight.
         let language_servers =
             cx.new(|cx| LanguageServers::new(root.clone(), toolchains.clone(), cx));
+        crate::projects::load_project_names(cx);
+        // A window with no project is IntelliJ's Welcome screen: the projects opened before.
+        let welcome = root
+            .is_none()
+            .then(|| cx.new(|cx| crate::ProjectsView::new(None, true, cx)));
         let mut this = Self {
             focus_handle: cx.focus_handle(),
             store,
@@ -346,6 +362,7 @@ impl Workspace {
             recent_files: Vec::new(),
             recent_actions: Vec::new(),
             empty_hints: Vec::new(),
+            welcome,
             editor_hooks: Vec::new(),
             status_items: Vec::new(),
             title_items: Vec::new(),
@@ -984,12 +1001,11 @@ impl Workspace {
         cx.notify();
     }
 
-    fn update_title(&self, window: &mut Window, cx: &App) {
+    pub(crate) fn update_title(&self, window: &mut Window, cx: &App) {
         let project = self
             .root
             .as_deref()
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned());
+            .map(|root| crate::project_name(root, cx));
         let file = self.active_file(cx).map(|path| {
             let shown = self
                 .root
@@ -2158,9 +2174,12 @@ impl Workspace {
         div()
             .size_full()
             .flex()
+            .flex_col()
+            .gap(px(24.))
             .items_center()
             .justify_center()
             .bg(theme.background)
+            .children(self.welcome.clone())
             .child(
                 div()
                     .flex()
@@ -2702,6 +2721,9 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::open_file_prompt))
             .on_action(cx.listener(Self::open_folder_prompt))
             .on_action(cx.listener(|this, _: &About, window, cx| this.show_about(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::ManageProjects, window, cx| {
+                this.manage_projects(window, cx)
+            }))
             .on_action(cx.listener(Self::hide_active_dock))
             .on_action(cx.listener(|this, _: &NewFile, window, cx| this.new_untitled(window, cx)))
             .on_action(cx.listener(|this, _: &SaveAs, window, cx| {

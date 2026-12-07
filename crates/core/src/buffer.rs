@@ -31,6 +31,7 @@ pub enum BufferEvent {
         /// The buffer's version once these edits are applied.
         version: u64,
     },
+    /// The text matches the file again: saved, or reloaded after another program changed it.
     Saved,
     DiskStatusChanged,
 }
@@ -103,6 +104,8 @@ pub struct BufferModel {
     /// disk then isn't a change from somewhere else.
     written: std::collections::VecDeque<u64>,
     diagnostics: Vec<Diagnostic>,
+    /// The buffer version the diagnostics were reported for.
+    diagnostics_version: Option<u64>,
     /// How the text differs from the last commit.
     git: changes::GitMarks,
 }
@@ -138,6 +141,7 @@ impl BufferModel {
             checking_disk: false,
             written: Default::default(),
             diagnostics: Vec::new(),
+            diagnostics_version: None,
             git: Default::default(),
         };
         this.schedule_parse(cx);
@@ -204,7 +208,14 @@ impl BufferModel {
     pub fn set_diagnostics(&mut self, mut diagnostics: Vec<Diagnostic>, cx: &mut Context<Self>) {
         diagnostics.sort_by_key(|d| (d.range.start, d.severity, d.range.end));
         self.diagnostics = diagnostics;
+        self.diagnostics_version = Some(self.buffer.version());
         cx.notify();
+    }
+
+    /// Whether the diagnostics were reported for the text as it is, rather than before the latest
+    /// edits, which they only follow.
+    pub fn diagnostics_are_current(&self) -> bool {
+        self.diagnostics_version == Some(self.buffer.version())
     }
 
     /// Applies edits that don't come from a view, like a rename in another file, as one undo step.
@@ -513,6 +524,9 @@ impl BufferModel {
             origin: None,
             version: self.buffer.version(),
         });
+        // It matches the file again, as after a save: language servers that only re-read a file
+        // when it's saved, like ols, would otherwise keep what it declared before.
+        cx.emit(BufferEvent::Saved);
         cx.notify();
     }
 

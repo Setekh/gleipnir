@@ -20,6 +20,8 @@ struct FakeState {
     initialized: u32,
     /// Each `didChangeWatchedFiles`, as (file name, change type).
     watched: Vec<Vec<(String, u64)>>,
+    /// Each `didSave`, as (file name, the text sent with it).
+    saved: Vec<(String, Option<String>)>,
 }
 
 /// Applies an LSP change to text, converting the UTF-16 range independently of our own code.
@@ -74,7 +76,9 @@ fn fake_launcher(state: Shared, crash_on: Option<&'static str>) -> Launcher {
                     "initialize" => {
                         state.lock().unwrap().initialized += 1;
                         let reply = json!({ "jsonrpc": "2.0", "id": message["id"], "result": { "capabilities": {
-                            "textDocumentSync": 2, "definitionProvider": true, "hoverProvider": true
+                            // Like ols, it wants the text with each save.
+                            "textDocumentSync": { "openClose": true, "change": 2, "save": { "includeText": true } },
+                            "definitionProvider": true, "hoverProvider": true
                         } } });
                         write_message(&mut writer, &reply).ok();
                     }
@@ -113,6 +117,12 @@ fn fake_launcher(state: Shared, crash_on: Option<&'static str>) -> Launcher {
                         let version = params["textDocument"]["version"].as_i64().unwrap();
                         let previous = state.versions.insert(uri, version).unwrap_or(0);
                         assert!(version > previous, "versions must increase");
+                    }
+                    "textDocument/didSave" => {
+                        let uri = params["textDocument"]["uri"].as_str().unwrap();
+                        let name = uri.rsplit('/').next().unwrap().to_string();
+                        let text = params["text"].as_str().map(str::to_string);
+                        state.lock().unwrap().saved.push((name, text));
                     }
                     "workspace/didChangeWatchedFiles" => {
                         let changes = params["changes"]
@@ -712,5 +722,34 @@ fn files_changed_elsewhere_are_reported_unless_open_or_irrelevant(cx: &mut TestA
             ("Cargo.toml".to_string(), 2),
             ("gone.rs".to_string(), 3),
         ]
+    );
+}
+
+#[gpui::test]
+fn an_open_file_changed_elsewhere_is_reloaded_and_reported_saved(cx: &mut TestAppContext) {
+    // ols re-reads what a file declares only when it's saved: without this, Ctrl+click finds
+    // nothing that another program, like an agent in the terminal, added to an open file.
+    let s = setup(None, cx);
+    let path = s.root.join("a.rs");
+    std::fs::write(&path, "fn a() {}").unwrap();
+    let buffer = buffer("fn a() {}", &path, cx);
+    s.servers
+        .update(cx, |servers, cx| servers.register_buffer(&buffer, cx));
+    wait(cx, |_| server_text(&s, &path).is_some());
+
+    std::fs::write(&path, "fn a() {}\nfn b() {}\n").unwrap();
+    buffer.update(cx, |buffer, cx| buffer.check_disk(cx));
+    let state = s.state.clone();
+    wait(cx, |_| !state.lock().unwrap().saved.is_empty());
+    assert_eq!(
+        server_text(&s, &path).as_deref(),
+        Some("fn a() {}\nfn b() {}\n")
+    );
+    assert_eq!(
+        s.state.lock().unwrap().saved,
+        [(
+            "a.rs".to_string(),
+            Some("fn a() {}\nfn b() {}\n".to_string())
+        )]
     );
 }

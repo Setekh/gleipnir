@@ -315,6 +315,7 @@ fn set_menus(cx: &mut App) {
                 MenuItem::action("New", NewFile),
                 MenuItem::action("Open File…", OpenFile),
                 MenuItem::action("Open Folder…", OpenFolder),
+                MenuItem::action("Manage Projects…", gleipnir_workspace::ManageProjects),
                 MenuItem::separator(),
                 MenuItem::action("Save", gleipnir_editor::Save),
                 MenuItem::action("Save As…", SaveAs),

@@ -9,6 +9,7 @@ mod name_prompt;
 mod pane;
 mod pane_tree;
 pub mod persistence;
+mod projects;
 mod workspace;
 
 pub use about::{AboutDialog, about_lines, version_string};
@@ -23,6 +24,7 @@ pub use name_prompt::NamePrompt;
 pub use pane::{Pane, PaneItem};
 pub use pane_tree::{Axis, MIN_RATIO, PaneTree};
 pub use persistence::{config_dir, last_project, project_root_for, state_dir};
+pub use projects::{ManageProjects, ProjectsView, project_name, remove_project, rename_project};
 pub use workspace::*;
 
 #[cfg(test)]
