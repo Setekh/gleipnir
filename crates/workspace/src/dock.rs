@@ -23,6 +23,8 @@ pub trait Panel: Focusable + Render + 'static {
         serde_json::Value::Null
     }
     fn restore_state(&mut self, _: serde_json::Value, _: &mut Window, _: &mut Context<Self>) {}
+    /// The panel's been brought into view from hidden, by its button or key.
+    fn on_show(&mut self, _: &mut Window, _: &mut Context<Self>) {}
     /// Whether the panel opens again with the window if it was showing when it closed. One whose
     /// contents don't come back would only open empty.
     fn reopens(&self, _: &App) -> bool {
@@ -45,6 +47,7 @@ pub trait PanelHandle {
     fn debug_state(&self, cx: &App) -> serde_json::Value;
     fn restore_state(&self, state: serde_json::Value, window: &mut Window, cx: &mut App);
     fn reopens(&self, cx: &App) -> bool;
+    fn on_show(&self, window: &mut Window, cx: &mut App);
 }
 
 impl<T: Panel> PanelHandle for Entity<T> {
@@ -74,6 +77,9 @@ impl<T: Panel> PanelHandle for Entity<T> {
     }
     fn reopens(&self, cx: &App) -> bool {
         self.read(cx).reopens(cx)
+    }
+    fn on_show(&self, window: &mut Window, cx: &mut App) {
+        self.update(cx, |panel, cx| panel.on_show(window, cx));
     }
 }
 

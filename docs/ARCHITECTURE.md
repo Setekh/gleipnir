@@ -649,7 +649,10 @@ layout. When the project opens again they wait until the window shows, or an age
 then start with `--resume <id>`. A session the agent never saved, as when nothing was asked in it,
 fails to resume at once; the shell script then clears the screen and starts it afresh under the
 same id, while a failure after a few seconds is the session's own end. Codex picks its own ids, so
-its tabs don't come back. Closing an agent's tab (its ×, or Close Terminal with it focused) asks
+its tabs don't come back. An agent that ends in its tab (`/exit`, Ctrl+C twice) leaves the tab
+there, with a bar under it offering to go on: Enter in the tab, its Resume button, asking for the
+agent again, or the Agents window showing again after being hidden (`Panel::on_show`) starts it in
+the same tab with `--resume <id>`. Closing an agent's tab (its ×, or Close Terminal with it focused) asks
 first, as that's the end of it, with "Don't show this again", which is `agents.confirm_close` in
 Settings › Appearance.
 

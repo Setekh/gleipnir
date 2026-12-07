@@ -1,15 +1,16 @@
 //! IntelliJ's Terminal tool window: tabs of terminals at the bottom, each a shell in the project
 //! folder unless started for something else, with a + to open another. A tab whose shell exits
-//! closes; one running a program says it ended, and keeps its output.
+//! closes; one running a program says it ended, and keeps its output. An agent that ended can go
+//! on with its session in the same tab.
 
 use crate::agents::{AGENTS, Agent, AgentSession, agent_launch, new_session_id};
 use crate::close_prompt::CloseAgentPrompt;
 use crate::session::{Launch, Session, SessionEvent};
-use crate::view::{OpenLocation, TerminalView};
+use crate::view::{OpenLocation, ResumeAsked, TerminalView};
 use gleipnir_ui::{Icon, Theme};
 use gleipnir_workspace::{DockPosition, Panel, Workspace};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Subscription, WeakEntity, Window, div,
+    App, Context, Entity, FocusHandle, Focusable, Global, Subscription, WeakEntity, Window, div,
     prelude::*, px, svg,
 };
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,12 @@ pub struct SavedAgentTab {
     pub agent: String,
     pub session: String,
 }
+
+/// Starts an agent resuming a session in place of `agent_launch`, for tests, which mustn't run
+/// the real one.
+pub struct ResumeLaunch(pub fn(&Agent, &str) -> Launch);
+
+impl Global for ResumeLaunch {}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SavedAgents {
@@ -239,6 +246,17 @@ impl TerminalPanel {
             self.activate(index, window, cx);
             return;
         }
+        // One that ended goes on with its conversation, rather than a new one starting beside it.
+        if let Some(index) = self
+            .tabs
+            .iter()
+            .position(|t| t.agent == Some(agent.id) && self.resumable(t, cx))
+        {
+            self.activate(index, window, cx);
+            let view = self.tabs[index].view.clone();
+            self.resume(&view, window, cx);
+            return;
+        }
         let (launch, session) = match launch {
             Some(start) => start,
             None => {
@@ -361,12 +379,17 @@ impl TerminalPanel {
                         let shell = this.tabs.iter().any(|t| &t.view == view && t.shell);
                         if shell {
                             this.close(view, window, cx);
+                        } else {
+                            cx.notify();
                         }
                     }
                     SessionEvent::TitleChanged => cx.notify(),
                     _ => {}
                 },
             ),
+            cx.subscribe_in(&view, window, |this, view, _: &ResumeAsked, window, cx| {
+                this.resume(view, window, cx)
+            }),
             cx.subscribe_in(
                 &view,
                 window,
@@ -394,6 +417,93 @@ impl TerminalPanel {
         window.focus(&view.focus_handle(cx), cx);
         cx.notify();
         Some(view)
+    }
+
+    /// Whether the tab is an agent's whose program ended, with a session it can go on with.
+    fn resumable(&self, tab: &Tab, cx: &App) -> bool {
+        tab.agent.is_some()
+            && tab.session.is_some()
+            && tab.view.read(cx).session().read(cx).exited().is_some()
+    }
+
+    /// Starts an ended agent's tab again where it is, going on with its session, as when it's
+    /// asked to, or its window shows again. Afterwards, as the workspace, which says how agents
+    /// start, can be mid-update.
+    pub fn resume(
+        &mut self,
+        view: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = view.clone();
+        cx.defer_in(window, move |this, window, cx| {
+            let Some(tab) = this.tabs.iter().find(|t| t.view == view) else {
+                return;
+            };
+            if !this.resumable(tab, cx) {
+                return;
+            }
+            let (Some(agent), Some(session)) = (
+                tab.agent.and_then(|id| AGENTS.iter().find(|a| a.id == id)),
+                tab.session.clone(),
+            ) else {
+                return;
+            };
+            let launch = match cx.try_global::<ResumeLaunch>() {
+                Some(ResumeLaunch(launch)) => launch(agent, &session),
+                None => {
+                    let Some(workspace) = this.workspace.upgrade() else {
+                        return;
+                    };
+                    let session = AgentSession::Resume(&session);
+                    agent_launch(agent, workspace.read(cx), Some(session), cx)
+                }
+            };
+            this.replace(&view, launch, window, cx);
+        });
+    }
+
+    /// Starts again every agent's tab that ended but can go on, as when the window shows again.
+    pub fn resume_ended(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ended: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| self.resumable(t, cx))
+            .map(|t| t.view.clone())
+            .collect();
+        for view in ended {
+            self.resume(&view, window, cx);
+        }
+    }
+
+    /// Runs `launch` in a tab in place of the program it ran, the tab staying where it is as the
+    /// same agent's, with the same session.
+    fn replace(
+        &mut self,
+        view: &Entity<TerminalView>,
+        launch: Launch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.tabs.iter().position(|t| &t.view == view) else {
+            return;
+        };
+        let active = self.active;
+        if self.open(launch, false, window, cx).is_none() {
+            return;
+        }
+        let Some(mut tab) = self.tabs.pop() else {
+            return;
+        };
+        let old = &self.tabs[index];
+        tab.agent = old.agent;
+        tab.session = old.session.clone();
+        self.tabs[index] = tab;
+        self.active = active;
+        if let Some(tab) = self.tabs.get(self.active) {
+            window.focus(&tab.view.focus_handle(cx), cx);
+        }
+        cx.notify();
     }
 
     /// Closes a tab as its × asks: an agent's, which ends its session for good, only once the
@@ -587,6 +697,12 @@ impl Panel for AgentsPanel {
         }
     }
     /// Only with tabs to show: agents never start unasked, so it would open empty.
+    /// An agent that ended goes on with its conversation once the window shows again.
+    fn on_show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs()
+            .update(cx, |tabs, cx| tabs.resume_ended(window, cx));
+    }
+
     fn reopens(&self, cx: &App) -> bool {
         let inner = self.inner.read(cx);
         inner.has_pending() || inner.tabs.iter().any(|t| t.agent.is_some())
@@ -693,6 +809,55 @@ impl Render for TerminalPanel {
                 .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
         });
         let body = match (self.tabs.get(self.active), &self.error) {
+            (Some(tab), _) if self.resumable(tab, cx) => {
+                let name = tab
+                    .agent
+                    .and_then(|id| AGENTS.iter().find(|a| a.id == id))
+                    .map_or("The agent", |a| a.name);
+                let view = tab.view.clone();
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_1().min_h_0().child(tab.view.clone()))
+                    .child(
+                        div()
+                            .debug_selector(|| "agent-ended".into())
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .py(px(6.))
+                            .border_t_1()
+                            .border_color(theme.border)
+                            .bg(theme.surface_raised)
+                            .text_color(theme.text_muted)
+                            .child(div().flex_1().min_w_0().child(format!(
+                                "{name} ended. Press Enter to go on with the conversation."
+                            )))
+                            .child(
+                                div()
+                                    .id("agent-resume")
+                                    .debug_selector(|| "agent-resume".into())
+                                    .flex_none()
+                                    .px(px(10.))
+                                    .py(px(3.))
+                                    .rounded(px(5.))
+                                    .border_1()
+                                    .border_color(theme.accent)
+                                    .text_color(theme.text)
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.hover))
+                                    .child("Resume")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.resume(&view, window, cx)
+                                    })),
+                            ),
+                    )
+            }
             (Some(tab), _) => div().flex_1().min_h_0().child(tab.view.clone()),
             (None, Some(error)) => div()
                 .flex_1()

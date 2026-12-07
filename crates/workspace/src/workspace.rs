@@ -864,6 +864,9 @@ impl Workspace {
             dock.visible = true;
             dock.active = index;
             window.focus(&focus, cx);
+            if !(visible && active) {
+                self.dock(position).panels[index].on_show(window, cx);
+            }
         }
         self.schedule_save(cx);
         cx.notify();
