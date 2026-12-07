@@ -82,6 +82,12 @@ struct Row {
     control: Control,
 }
 
+/// Where a setting is among all of them, which names its controls for tests.
+#[cfg(test)]
+pub(crate) fn row_index(label: &str) -> Option<usize> {
+    rows().iter().position(|row| row.label == label)
+}
+
 fn rows() -> Vec<Row> {
     vec![
         Row {
@@ -133,6 +139,15 @@ fn rows() -> Vec<Row> {
             },
         },
         Row {
+            page: Page::Appearance,
+            label: "Ask before closing an agent tab",
+            description: "Agents' tabs, like Claude Code's, come back with their conversations when Gleipnir starts again, until they're closed. Closing one asks first.",
+            control: Control::Toggle {
+                get: |s| s.agents.confirm_close,
+                set: |s, v| s.agents.confirm_close = v,
+            },
+        },
+        Row {
             page: Page::Editor,
             label: "Font",
             description: "The editor's font. Automatic picks the first good monospace font installed.",
@@ -171,6 +186,24 @@ fn rows() -> Vec<Row> {
                 min: 12.,
                 max: 48.,
                 step: 1.,
+            },
+        },
+        Row {
+            page: Page::Editor,
+            label: "Save files automatically",
+            description: "A changed file saves once typing pauses for a second, and every changed file when Gleipnir loses focus.",
+            control: Control::Toggle {
+                get: |s| s.editor.auto_save,
+                set: |s, v| s.editor.auto_save = v,
+            },
+        },
+        Row {
+            page: Page::Editor,
+            label: "Only save automatically when there are no errors",
+            description: "Auto-save waits until the file parses and its language server reports no errors in it. Ctrl+S always saves.",
+            control: Control::Toggle {
+                get: |s| s.editor.auto_save_only_without_errors,
+                set: |s, v| s.editor.auto_save_only_without_errors = v,
             },
         },
         Row {

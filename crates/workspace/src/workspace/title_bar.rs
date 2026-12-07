@@ -30,7 +30,7 @@ pub enum TitleSide {
 }
 
 /// The New Project dialog's action, in `gleipnir_new_project`.
-const NEW_PROJECT_ACTION: &str = "new_project::NewProject";
+pub(crate) const NEW_PROJECT_ACTION: &str = "new_project::NewProject";
 
 /// A menu open from the title bar, where it opened, and where focus goes back to when it closes.
 pub(super) type OpenMenu = (
@@ -390,15 +390,15 @@ impl Workspace {
         let menu = cx.new(|cx| {
             let mut menu = ContextMenu::new(cx);
             for path in recent {
-                let name = path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into_owned(),
-                );
+                let name = crate::project_name(&path, cx);
                 let shown = home_relative(&path);
                 menu = menu.item(name, Some(shown.into()), move |_, cx| {
                     super::open_project_window(Some(path.clone()), false, cx);
                 });
             }
+            menu = menu.item("Manage Projects…", None, |window, cx| {
+                window.dispatch_action(Box::new(crate::ManageProjects), cx)
+            });
             menu = menu.separator();
             // The New Project dialog is a crate above this one, so its action is named rather
             // than referred to, and left out where it isn't built in, as in this crate's tests.
@@ -701,8 +701,7 @@ impl Workspace {
         let project = self
             .root
             .as_deref()
-            .and_then(Path::file_name)
-            .map(|n| n.to_string_lossy().into_owned());
+            .map(|root| crate::project_name(root, cx));
         let fullscreen = window.is_fullscreen();
         let leading = if cfg!(target_os = "macos") && !fullscreen {
             WINDOW_BUTTONS_WIDTH

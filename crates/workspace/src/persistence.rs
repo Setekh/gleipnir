@@ -5,9 +5,11 @@ use crate::dock::DockPosition;
 use crate::pane_tree::{Axis, PaneTree};
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub use gleipnir_packages::{config_dir, state_dir};
 
@@ -111,7 +113,13 @@ pub(crate) fn save(root: &Path, state: &SavedWorkspace) -> Result<()> {
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let directory = path.parent().context("the state path has no folder")?;
     fs::create_dir_all(directory)?;
-    let temporary = path.with_extension("json.tmp");
+    // One of its own, so two windows saving at once can't write into the other's.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let temporary = path.with_extension(format!(
+        "json.{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
     fs::rename(&temporary, path)?;
     Ok(())
@@ -127,7 +135,11 @@ pub fn last_project() -> Option<PathBuf> {
     path.is_dir().then_some(path)
 }
 
+/// Held while the recent list is read, changed and written, so changes made at once all stick.
+static RECENT_LOCK: Mutex<()> = Mutex::new(());
+
 pub(crate) fn remember_last_project(root: &Path) -> Result<()> {
+    let _lock = RECENT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     fs::create_dir_all(state_dir())?;
     fs::write(last_project_path(), root.to_string_lossy().as_bytes())?;
     let mut recent = recent_projects();
@@ -159,6 +171,43 @@ pub fn recent_projects() -> Vec<PathBuf> {
         recent.push(last);
     }
     recent
+}
+
+/// Takes a project off the recent list, and forgets what it was called. Its saved layout stays, for
+/// when it's opened again.
+pub fn forget_project(root: &Path) -> Result<()> {
+    let _lock = RECENT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut saved: Vec<PathBuf> = fs::read(recent_projects_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    saved.retain(|p| p != root);
+    write_json(&recent_projects_path(), &saved)?;
+    // Otherwise the list, were it empty, would bring it back as the last one opened.
+    if fs::read_to_string(last_project_path()).is_ok_and(|text| Path::new(text.trim()) == root) {
+        fs::remove_file(last_project_path())?;
+    }
+    let mut names = project_names();
+    if names.remove(root).is_some() {
+        save_project_names(&names)?;
+    }
+    Ok(())
+}
+
+fn project_names_path() -> PathBuf {
+    state_dir().join("project-names.json")
+}
+
+/// The names projects were given in place of their folders' names.
+pub fn project_names() -> BTreeMap<PathBuf, String> {
+    fs::read(project_names_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_project_names(names: &BTreeMap<PathBuf, String>) -> Result<()> {
+    write_json(&project_names_path(), names)
 }
 
 /// The project a file belongs to: the nearest folder above it that's a repository or a Unity

@@ -85,6 +85,7 @@ detect = [
     "glob:~/.nvm/versions/node/*",
     "glob:~/.local/share/fnm/node-versions/*/installation",
     "glob:~/.volta/tools/image/node/*",
+    "glob:~/.local/share/mise/installs/node/*",
     "dir:/opt/homebrew/opt/node",
     "dir:/usr/local",
     "dir:/usr",

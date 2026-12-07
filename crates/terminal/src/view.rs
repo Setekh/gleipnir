@@ -39,6 +39,9 @@ actions!(
 /// from 0.
 pub struct OpenLocation(pub PathBuf, pub usize, pub usize);
 
+/// Enter, pressed once the program has ended: the tab's asked to start it again.
+pub struct ResumeAsked;
+
 /// Where the cells were last drawn, for mapping the mouse to them.
 #[derive(Clone, Copy, Debug, Default)]
 struct Layout {
@@ -61,6 +64,7 @@ pub struct TerminalView {
 }
 
 impl EventEmitter<OpenLocation> for TerminalView {}
+impl EventEmitter<ResumeAsked> for TerminalView {}
 impl EventEmitter<SessionEvent> for TerminalView {}
 
 impl Focusable for TerminalView {
@@ -272,6 +276,13 @@ impl TerminalView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).exited().is_some() {
+            if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+                cx.emit(ResumeAsked);
+                cx.stop_propagation();
+            }
+            return;
+        }
         let mode = self.session.read(cx).mode();
         if let Some(bytes) = keys::to_bytes(&event.keystroke, mode) {
             self.session

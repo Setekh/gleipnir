@@ -105,7 +105,7 @@ fn a_search_narrows_the_pages_and_a_switch_saves_its_setting(cx: &mut TestAppCon
     );
     cx.run_until_parked();
     // The page's only row; its switch is the first control drawn.
-    let index = 8;
+    let index = crate::settings_view::row_index("Inlay hints").unwrap();
     let switch = cx
         .debug_bounds(Box::leak(format!("setting-{index}").into_boxed_str()))
         .expect("the switch");
@@ -136,7 +136,8 @@ fn the_theme_and_font_sizes_are_chosen_and_kept(cx: &mut TestAppContext) {
         [
             "Theme: Gleipnir Light",
             "Interface font size: 20",
-            "Update automatically: true"
+            "Update automatically: true",
+            "Ask before closing an agent tab: true"
         ]
     );
     let settings = cx.update(|_, cx| gleipnir_core::settings(cx).clone());

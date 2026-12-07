@@ -178,8 +178,9 @@ fn an_agent_starts_through_the_shell_with_what_the_ide_adds(cx: &mut TestAppCont
         name: "Echo",
         command: "echo",
         install: "",
+        sessions: None,
     };
-    let launch = crate::agents::test_launch(&echo, &["--from", "the ide", "*"]);
+    let launch = crate::agents::test_launch(&echo, &["--from", "the ide", "*"], None);
     let session = cx.update(|cx| Session::spawn(launch, cx)).unwrap();
     // Passed through untouched: not split, not expanded.
     wait_for(&session, cx, |t| t.contains("--from the ide *"));
@@ -189,8 +190,9 @@ fn an_agent_starts_through_the_shell_with_what_the_ide_adds(cx: &mut TestAppCont
         name: "Nothing",
         command: "gleipnir-no-such-agent",
         install: "brew install nothing",
+        sessions: None,
     };
-    let launch = crate::agents::test_launch(&missing, &[]);
+    let launch = crate::agents::test_launch(&missing, &[], None);
     let session = cx.update(|cx| Session::spawn(launch, cx)).unwrap();
     let text = wait_for(&session, cx, |t| t.contains("brew install nothing"));
     assert!(text.contains("Nothing isn't installed"), "{text}");
@@ -245,4 +247,254 @@ fn the_wheel_reaches_a_program_listening_to_the_mouse(cx: &mut TestAppContext) {
         assert!(started.elapsed() < Duration::from_secs(30), "{text:?}");
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// A stand-in agent: prints what it was started with, and fails to resume a session it hasn't
+/// saved, as Claude Code does.
+fn session_agent(dir: &std::path::Path) -> Agent {
+    let script = dir.join("fake-agent");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\necho \"started: $*\"\n\
+         if [ \"$1\" = --again ] && [ ! -f \"$(dirname \"$0\")/saved\" ]; then exit 1; fi\nsleep 5\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    Agent {
+        id: "fake",
+        name: "Fake",
+        command: Box::leak(script.to_string_lossy().into_owned().into_boxed_str()),
+        install: "",
+        sessions: Some(SessionFlags {
+            start: "--new",
+            resume: "--again",
+        }),
+    }
+}
+
+#[gpui::test]
+fn an_agents_session_starts_under_its_id_and_resumes_or_starts_again(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(gleipnir_ui::init_theme);
+    let dir = tempfile::tempdir().unwrap();
+    let agent = session_agent(dir.path());
+
+    let launch = crate::agents::test_launch(&agent, &["--ide"], Some(AgentSession::New("s-1")));
+    let session = cx.update(|cx| Session::spawn(launch, cx)).unwrap();
+    wait_for(&session, cx, |t| t.contains("started: --new s-1 --ide"));
+
+    // Never saved, as when nothing was asked: started again under the same id.
+    let launch = crate::agents::test_launch(&agent, &["--ide"], Some(AgentSession::Resume("s-1")));
+    let session = cx.update(|cx| Session::spawn(launch, cx)).unwrap();
+    wait_for(&session, cx, |t| t.contains("started: --new s-1 --ide"));
+
+    std::fs::write(dir.path().join("saved"), "").unwrap();
+    let launch = crate::agents::test_launch(&agent, &["--ide"], Some(AgentSession::Resume("s-1")));
+    let session = cx.update(|cx| Session::spawn(launch, cx)).unwrap();
+    let text = wait_for(&session, cx, |t| t.contains("started: --again s-1 --ide"));
+    std::thread::sleep(Duration::from_millis(300));
+    cx.run_until_parked();
+    let text = session.read_with(cx, |s, _| s.screen_lines().join("\n")) + &text;
+    assert!(!text.contains("--new"), "{text}");
+}
+
+#[gpui::test]
+fn agents_tabs_come_back_and_closing_one_asks_first(cx: &mut TestAppContext) {
+    use gleipnir_workspace::{Panel as _, Workspace};
+    gleipnir_test_support::isolate_state();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gleipnir_ui::init_theme(cx);
+        crate::bind_keys(cx);
+        gleipnir_workspace::bind_keys(cx);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        let store = cx.new(|_| gleipnir_core::BufferStore::new());
+        let mut workspace = Workspace::new(store, Some(root.clone()), window, cx);
+        crate::add_to_workspace(&mut workspace, window, cx);
+        workspace
+    });
+    let agents = cx.update(|_, cx| workspace.read(cx).panel::<AgentsPanel>(cx).unwrap());
+    let tabs = cx.update(|_, cx| agents.read(cx).tabs().clone());
+    let launch = Launch {
+        program: Some(("/bin/sh".into(), vec!["-c".into(), "sleep 30".into()])),
+        cwd: root.clone(),
+        env: Default::default(),
+        title: "Claude Code".into(),
+    };
+    cx.update(|window, cx| {
+        tabs.update(cx, |panel, cx| {
+            panel.open_agent(&CLAUDE_CODE, Some((launch, Some("s-1".into()))), window, cx)
+        })
+    });
+    let state = cx.update(|_, cx| agents.read(cx).save_state(cx));
+    assert_eq!(state["tabs"][0]["agent"], "claude-code");
+    assert_eq!(state["tabs"][0]["session"], "s-1");
+    assert_eq!(state["active"], "s-1");
+    assert!(cx.update(|_, cx| agents.read(cx).reopens(cx)));
+
+    // In the next session's window, it waits to start until the panel shows, still saved.
+    let restored = cx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| {
+            cx.new(|cx| AgentsPanel::new(workspace, cx))
+        })
+    });
+    cx.update(|window, cx| {
+        restored.update(cx, |panel, cx| {
+            panel.restore_state(state.clone(), window, cx)
+        })
+    });
+    cx.update(|_, cx| {
+        assert!(restored.read(cx).tabs().read(cx).has_pending());
+        assert!(restored.read(cx).reopens(cx));
+        assert_eq!(restored.read(cx).save_state(cx), state);
+    });
+
+    // Closing it asks first; saying so, and not to ask again, closes it and forgets it.
+    let close = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| {
+            tabs.update(cx, |panel, cx| {
+                let view = panel.active_view().unwrap().clone();
+                panel.request_close(&view, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    // From the keyboard, in the Agents window, rather than the Terminal's tab.
+    cx.update(|_, cx| workspace.update(cx, |w, cx| w.show_panel(AGENTS_PANEL, cx)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let focus = gpui::Focusable::focus_handle(tabs.read(cx).active_view().unwrap(), cx);
+        window.focus(&focus, cx);
+    });
+    cx.dispatch_action(CloseTerminal);
+    cx.run_until_parked();
+    let prompt = cx
+        .update(|_, cx| workspace.read(cx).active_modal::<CloseAgentPrompt>())
+        .expect("the question");
+    assert_eq!(cx.update(|_, cx| tabs.read(cx).views().count()), 1);
+    cx.simulate_keystrokes("escape");
+    assert!(cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .active_modal::<CloseAgentPrompt>()
+            .is_none()
+    }));
+    assert_eq!(cx.update(|_, cx| tabs.read(cx).views().count()), 1);
+
+    close(cx);
+    let prompt2 = cx
+        .update(|_, cx| workspace.read(cx).active_modal::<CloseAgentPrompt>())
+        .expect("the question again");
+    drop(prompt);
+    cx.update(|window, cx| {
+        prompt2.update(cx, |prompt, cx| {
+            prompt.set_dont_ask(true, cx);
+            prompt.confirm(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|_, cx| tabs.read(cx).views().count()), 0);
+    assert!(!cx.update(|_, cx| gleipnir_core::settings(cx).agents.confirm_close));
+    let state = cx.update(|_, cx| agents.read(cx).save_state(cx));
+    assert_eq!(state["tabs"], serde_json::json!([]));
+}
+
+#[gpui::test]
+fn an_agent_that_ended_goes_on_with_its_conversation(cx: &mut TestAppContext) {
+    use gleipnir_workspace::Workspace;
+    gleipnir_test_support::isolate_state();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gleipnir_ui::init_theme(cx);
+        crate::bind_keys(cx);
+        gleipnir_workspace::bind_keys(cx);
+        // Not the real agent: one that says which session it went on with, and ends.
+        cx.set_global(crate::panel::ResumeLaunch(|_, session| Launch {
+            program: Some((
+                "/bin/sh".into(),
+                vec!["-c".into(), "echo resumed $0".into(), session.into()],
+            )),
+            cwd: std::env::temp_dir(),
+            env: Default::default(),
+            title: "Claude Code".into(),
+        }));
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        let store = cx.new(|_| gleipnir_core::BufferStore::new());
+        let mut workspace = Workspace::new(store, Some(root.clone()), window, cx);
+        crate::add_to_workspace(&mut workspace, window, cx);
+        workspace
+    });
+    let agents = cx.update(|_, cx| workspace.read(cx).panel::<AgentsPanel>(cx).unwrap());
+    let tabs = cx.update(|_, cx| agents.read(cx).tabs().clone());
+    let launch = Launch {
+        program: Some(("/bin/sh".into(), vec!["-c".into(), "echo first".into()])),
+        cwd: root.clone(),
+        env: Default::default(),
+        title: "Claude Code".into(),
+    };
+    cx.update(|_, cx| workspace.update(cx, |w, cx| w.show_panel(AGENTS_PANEL, cx)));
+    cx.update(|window, cx| {
+        tabs.update(cx, |panel, cx| {
+            panel.open_agent(&CLAUDE_CODE, Some((launch, Some("s-1".into()))), window, cx)
+        })
+    });
+
+    // Waits for the tab's program, started with `text` among its arguments, to end, and gives
+    // its view.
+    let ended = |text: &str, cx: &mut gpui::VisualTestContext| {
+        let started = Instant::now();
+        loop {
+            cx.run_until_parked();
+            let (view, screen, exited) = cx.update(|_, cx| {
+                let view = tabs.read(cx).active_view().unwrap().clone();
+                let session = view.read(cx).session().read(cx);
+                let screen = format!("{:?}", session.launch().program);
+                (view.clone(), screen, session.exited().is_some())
+            });
+            if exited && screen.contains(text) {
+                return view;
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "never ended with {text} (ended: {exited}):\n{screen}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let first = ended("first", cx);
+    assert!(cx.debug_bounds("agent-ended").is_some());
+
+    // Enter in it goes on with the session, in the same tab.
+    cx.update(|window, cx| window.focus(&gpui::Focusable::focus_handle(&first, cx), cx));
+    cx.simulate_keystrokes("enter");
+    let second = ended("s-1", cx);
+    assert_ne!(first, second);
+
+    // So does its window showing again, once hidden.
+    for _ in 0..2 {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.click_panel_button(AGENTS_PANEL, window, cx))
+        });
+    }
+    let third = ended("s-1", cx);
+    assert_ne!(second, third);
+
+    // And asking for the agent again, rather than a new one starting beside it.
+    cx.update(|window, cx| {
+        tabs.update(cx, |panel, cx| {
+            panel.open_agent(&CLAUDE_CODE, None, window, cx)
+        })
+    });
+    let fourth = ended("s-1", cx);
+    assert_ne!(third, fourth);
+
+    assert_eq!(cx.update(|_, cx| tabs.read(cx).views().count()), 1);
+    let state = cx.update(|_, cx| gleipnir_workspace::Panel::save_state(agents.read(cx), cx));
+    assert_eq!(state["tabs"][0]["session"], "s-1");
 }

@@ -1,5 +1,6 @@
 //! GPUI entities around the text and syntax models: open documents and how they reach the disk.
 
+pub mod auto_save;
 mod buffer;
 mod debugger;
 mod language_servers;

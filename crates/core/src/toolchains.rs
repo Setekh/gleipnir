@@ -62,6 +62,15 @@ struct UserSdk {
 }
 
 fn settings_path() -> PathBuf {
+    // Core's own tests add and choose SDKs too: save those to a folder of their own, never over
+    // the person's choices (a test once left its temporary Go as everyone's SDK).
+    #[cfg(test)]
+    {
+        static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+        let dir = DIR.get_or_init(|| tempfile::tempdir().expect("a temp dir for test state"));
+        return dir.path().join("toolchains.json");
+    }
+    #[allow(unreachable_code)]
     state_dir().join("toolchains.json")
 }
 

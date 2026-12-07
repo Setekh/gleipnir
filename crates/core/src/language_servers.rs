@@ -1048,11 +1048,24 @@ impl LanguageServers {
                     return;
                 };
                 if let Some(handle) = &document.opened_on {
+                    // Some servers, like ols, only re-read a file's declarations when it's saved,
+                    // and from the text sent with it when they ask for that.
+                    let include_text = match handle.capabilities().text_document_sync {
+                        Some(lsp::TextDocumentSyncCapability::Options(options)) => {
+                            match options.save {
+                                Some(lsp::TextDocumentSyncSaveOptions::SaveOptions(save)) => {
+                                    save.include_text.unwrap_or(false)
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    };
                     handle.notify::<notif::DidSaveTextDocument>(lsp::DidSaveTextDocumentParams {
                         text_document: lsp::TextDocumentIdentifier {
                             uri: path_to_uri(&document.path),
                         },
-                        text: None,
+                        text: include_text.then(|| buffer.read(cx).buffer().text()),
                     });
                 }
             }
