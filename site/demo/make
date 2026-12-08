@@ -1,0 +1,118 @@
+#!/bin/sh
+# Makes the screenshots' demo projects in the folder given: inventory (Rust), particles (Odin) and
+# cart (TypeScript with vitest), each a git repository. The Rust one has some history, with a
+# branch merged in and another still open, for the Git log, and a change not yet committed.
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+out=$1
+mkdir -p "$out"
+
+git_in() {
+    dir=$1
+    shift
+    GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" \
+        git -C "$dir" -c user.name="$who" -c user.email="$email" -c commit.gpgsign=false "$@"
+}
+
+# Commits everything in `dir` as `who`, on the day given.
+commit() {
+    dir=$1 who=$2 email=$3 date=$4 message=$5
+    git_in "$dir" add -A
+    git_in "$dir" commit -q -m "$message"
+}
+
+# Rust: the history is the crate growing, a step at a time.
+inv=$out/inventory
+cp -R "$here/inventory" "$inv"
+final=$(mktemp -d)
+cp -R "$inv/." "$final"
+git -C "$inv" init -q -b main
+# No dependencies, so the lock file never changes: in from the start.
+(cd "$inv" && cargo generate-lockfile -q)
+rm -f "$inv/src/report.rs" "$inv/src/main.rs" "$inv/tests/report.rs" "$inv/README.md" "$inv/.gitignore"
+# The first version: items and a total, no report, no reordering.
+python3 - "$inv/src/lib.rs" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path).read()
+text = text.replace("mod report;\n\npub use report::Report;\n\n", "")
+start = text.index("    /// The items running low")
+end = text.index("}\n\n#[cfg(test)]")
+text = text[:start].rstrip() + "\n" + text[end:]
+start = text.index("    #[test]\n    fn reorders_what_runs_low")
+end = text.rindex("}\n")
+text = text[:start].rstrip() + "\n" + text[end:]
+open(path, "w").write(text)
+PY
+commit "$inv" "Mara Lindqvist" mara@example.com "2026-11-02T10:14:00" "Keep items and what they're worth"
+printf '# inventory\n\nStock keeping for a small shop.\n' > "$inv/README.md"
+commit "$inv" "Mara Lindqvist" mara@example.com "2026-11-03T16:40:00" "Add a README"
+
+git -C "$inv" checkout -q -b reorder
+cp "$final/src/lib.rs" "$inv/src/lib.rs"
+python3 - "$inv/src/lib.rs" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+text = text.replace("mod report;\n\npub use report::Report;\n\n", "")
+open(path, "w").write(text)
+PY
+cp "$inv/src/lib.rs" "$final/lib-reorder.rs"
+sed -i '/sort_by_key/d; s/the most expensive first/in the order they were added/' "$inv/src/lib.rs"
+commit "$inv" "Teo Ramos" teo@example.com "2026-11-05T09:02:00" "Suggest what to reorder"
+cp "$final/lib-reorder.rs" "$inv/src/lib.rs"
+commit "$inv" "Teo Ramos" teo@example.com "2026-11-05T11:30:00" "Put the most expensive first"
+
+git -C "$inv" checkout -q main
+cp "$final/.gitignore" "$inv/.gitignore"
+commit "$inv" "Mara Lindqvist" mara@example.com "2026-11-06T14:21:00" "Ignore the build folder"
+date="2026-11-07T10:05:00" who="Mara Lindqvist" email=mara@example.com
+git_in "$inv" merge -q --no-ff reorder -m "Merge branch 'reorder'"
+
+cp "$final/src/report.rs" "$inv/src/report.rs"
+cp "$final/src/main.rs" "$inv/src/main.rs"
+cp "$final/src/lib.rs" "$inv/src/lib.rs"
+cp "$final/README.md" "$inv/README.md"
+commit "$inv" "Teo Ramos" teo@example.com "2026-11-12T17:48:00" "Print a closing report"
+mkdir -p "$inv/tests"
+cp "$final/tests/report.rs" "$inv/tests/report.rs"
+commit "$inv" "Mara Lindqvist" mara@example.com "2026-11-13T09:15:00" "Test the report end to end"
+
+git -C "$inv" checkout -q -b csv-export
+printf '\n/// One line per item, for a spreadsheet.\npub fn csv(inventory: &Inventory) -> String {\n    let _ = inventory;\n    String::new()\n}\n' >> "$inv/src/report.rs"
+commit "$inv" "Teo Ramos" teo@example.com "2026-11-18T13:37:00" "Start a CSV export"
+git -C "$inv" checkout -q main
+printf '\nRun `cargo test` for the tests, one of which shows a bug still to fix.\n' >> "$inv/README.md"
+commit "$inv" "Mara Lindqvist" mara@example.com "2026-11-19T08:50:00" "Say how to run the tests"
+git -C "$inv" branch -q -D reorder
+
+# Not yet committed: a change the gutter and the Commit window show.
+python3 - "$inv/src/lib.rs" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+text = text.replace(
+    "    pub fn total_value(&self) -> u64 {",
+    "    /// What everything on the shelves is worth, in cents.\n    pub fn total_value(&self) -> u64 {",
+)
+open(path, "w").write(text)
+PY
+rm -rf "$final"
+(cd "$inv" && cargo build -q --tests 2> /dev/null) || true
+
+# Odin.
+cp -R "$here/particles" "$out/particles"
+git -C "$out/particles" init -q -b main
+commit "$out/particles" "Mara Lindqvist" mara@example.com "2026-11-20T10:00:00" "Particles with gravity"
+
+# TypeScript, its packages installed once and kept.
+cp -R "$here/cart" "$out/cart"
+if [ ! -d "$out/.node/node_modules/vitest" ]; then
+    mkdir -p "$out/.node"
+    cp "$here/cart/package.json" "$out/.node/package.json"
+    (cd "$out/.node" && npm install --no-audit --no-fund --silent)
+fi
+ln -s "$out/.node/node_modules" "$out/cart/node_modules"
+git -C "$out/cart" init -q -b main
+commit "$out/cart" "Teo Ramos" teo@example.com "2026-11-21T15:30:00" "A cart that adds up"

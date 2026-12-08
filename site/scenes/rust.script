@@ -1,0 +1,73 @@
+# The Rust demo, inventory: debugging a test, the test runner with a failure, Search Everywhere,
+# Git and completion. `dump {shots}/<name>.json` asks for a picture, taken while it waits.
+wait-timeout 180
+wait 1500
+open {dir}/src/lib.rs
+wait-state /language_servers/rust running
+wait-match /panels/debug/targets inventory
+wait-idle
+
+# Debugging a test: a breakpoint in the code it calls, stopped on the loop's second pass.
+cursor 48:13
+action debugger::ToggleBreakpoint
+cursor 76:9
+action debugger::DebugFile
+wait-state /panels/debug/launch/status Paused
+wait-state /editor/execution_line 48
+action debugger::Resume
+wait-match /panels/debug/variable_rows total = 5000
+wait-match /editor/inline_values value: 3600
+wait 800
+dump {shots}/debug-rust.json
+wait 1500
+action debugger::RemoveAllBreakpoints
+action debugger::Resume
+wait-match /panels/debug/launch/status Finished
+
+# The module's tests: a tree of results, the failure's own output, marks in the gutter.
+cursor 64:1
+action debugger::RunFile
+wait-match /panels/run/status Finished with exit code 101
+wait-state /panels/run/test_summary 1 failed, 2 passed of 3
+select-test tests::reorders_what_runs_low
+wait-match /panels/run/shown right
+cursor 88:8
+wait 800
+dump {shots}/tests-rust.json
+wait 1500
+
+# Search Everywhere, from a double Shift.
+double-shift
+type reorder
+wait 1500
+dump {shots}/search.json
+wait 1500
+key escape
+
+# Git: the log with its branches, and the Commit window with what's changed.
+action git::ShowLog
+wait-match /panels/git-log/commits Say how to run the tests
+wait 1500
+dump {shots}/git-log.json
+wait 1500
+action git::Commit
+wait-match /panels/commit/files lib.rs
+type Document\swhat\stotal_value\scounts
+open {dir}/src/lib.rs
+cursor 44:5
+wait 1000
+dump {shots}/commit.json
+wait 1500
+
+# Completion as you type, with each method's signature.
+action project_panel::Toggle
+open {dir}/src/main.rs
+cursor 8:1
+key end
+key enter
+type let\sworth\s=\sinventory.to
+wait-match /editor/completions total_value
+wait 1200
+dump {shots}/completion-rust.json
+wait 1500
+quit

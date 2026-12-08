@@ -1,0 +1,36 @@
+# The Odin demo, particles: debugging a test through lldb-dap, stopped inside the code it calls,
+# then the package's tests.
+wait-timeout 180
+wait 1500
+open {dir}/particles.odin
+wait-state /language_servers/odin running
+wait-idle
+
+# A breakpoint in step, reached from the test that calls it.
+cursor 20:3
+action debugger::ToggleBreakpoint
+open {dir}/particles_test.odin
+cursor 9:2
+action debugger::DebugFile
+wait-state /panels/debug/launch/status Paused
+wait-match /editor/path particles.odin
+wait-state /editor/execution_line 20
+wait-match /panels/debug/variable_rows dt = 0.5
+wait 1000
+dump {shots}/debug-odin.json
+wait 1500
+action debugger::RemoveAllBreakpoints
+action debugger::Resume
+wait-match /panels/debug/launch/status Finished
+
+# The package's tests, all at once.
+open {dir}/particles_test.odin
+cursor 1:1
+action debugger::RunFile
+wait-match /panels/run/status Finished with exit code 0
+wait-state /panels/run/test_summary 3 passed of 3
+cursor 25:3
+wait 800
+dump {shots}/tests-odin.json
+wait 1500
+quit

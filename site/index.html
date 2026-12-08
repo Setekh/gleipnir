@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gleipnir — a native IDE for Rust, Odin and TypeScript</title>
+  <meta name="description" content="Gleipnir is a fast, native IDE written in Rust on GPUI, with IntelliJ-style navigation, a real debugger for programs and tests, a test runner and Git, for Rust, Odin, TypeScript, JavaScript, Go and C#.">
+  <meta property="og:title" content="Gleipnir — a native IDE for Rust, Odin and TypeScript">
+  <meta property="og:description" content="IntelliJ's way of working — navigation, debugging, tests and Git — in a native app that opens instantly.">
+  <meta property="og:image" content="images/debug-rust.png">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="nav">
+    <div class="inner">
+      <a class="brand" href="./"><img src="icon.svg" alt="">Gleipnir</a>
+      <div class="links">
+        <a href="#debugging">Debugging</a>
+        <a href="#tests">Tests</a>
+        <a href="#insight">Code insight</a>
+        <a href="#agents">Agents</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://github.com/Setekh/gleipnir">GitHub</a>
+        <a class="button primary" href="#install">Download</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="wrap">
+      <img class="logo" src="icon.svg" alt="Gleipnir's icon">
+      <h1>A native IDE that <em>debugs your tests</em> in Rust, Odin and TypeScript</h1>
+      <p class="lede">Gleipnir works the way IntelliJ does — Search Everywhere, Ctrl+B, breakpoints in the
+        gutter, a test tree, a Commit window — in a native app written in Rust on GPUI that opens
+        in a blink and stays quick while you type.</p>
+      <div class="actions">
+        <a class="button primary" href="#install">Download for Linux and macOS</a>
+        <a class="button" href="docs.html">Read the guide</a>
+      </div>
+      <p class="note">Free and open source · Arch, Omarchy and macOS (Apple silicon) · Updates itself</p>
+      <figure class="shot">
+        <img src="images/debug-rust.png" alt="Gleipnir stopped at a breakpoint inside a Rust test: values beside the code, the call stack and the variables below" width="2880" height="1800">
+      </figure>
+      <div class="langs">
+        <span class="lang big">Rust</span>
+        <span class="lang big">Odin</span>
+        <span class="lang big">TypeScript</span>
+        <span class="lang">JavaScript</span>
+        <span class="lang">Go</span>
+        <span class="lang">C#</span>
+        <span class="lang">Unity projects</span>
+        <span class="lang">Markdown</span>
+        <span class="lang">JSON</span>
+        <span class="lang">HTML</span>
+        <span class="lang">CSS</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="feature wide" id="debugging">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">Debugging</div>
+          <h2>Put a breakpoint in the code, start the test that reaches it</h2>
+          <p>Put the caret in a test and press <kbd>Ctrl+Shift+F9</kbd>. Gleipnir builds it with debug
+            information, starts it under the right debugger — lldb-dap for Rust and Odin, js-debug for
+            TypeScript, delve for Go — and stops where you asked: values beside each line, the call
+            stack, and every variable in a tree you can open up.</p>
+        </div>
+        <div class="tabbed">
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="false" data-tab="rust">Rust</button>
+            <button role="tab" aria-selected="true" data-tab="odin">Odin</button>
+            <button role="tab" aria-selected="false" data-tab="ts">TypeScript</button>
+          </div>
+          <figure class="shot" data-pane="rust"><img loading="lazy" src="images/debug-rust.png" alt="A Rust test stopped at a breakpoint in the function it calls, on the loop's second pass" width="2880" height="1800"></figure>
+          <figure class="shot shown" data-pane="odin"><img loading="lazy" src="images/debug-odin.png" alt="An Odin test stopped inside the procedure it calls, through lldb-dap" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="ts"><img loading="lazy" src="images/debug-ts.png" alt="A vitest test stopped in the TypeScript it calls, through js-debug" width="2880" height="1800"></figure>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card"><h3>Breakpoints that keep up</h3><p>Conditions, hit counts and logpoints. They belong to the project, are saved with it, and move with their line as you edit.</p></div>
+        <div class="card"><h3>Step, watch, evaluate</h3><p>Step over, into and out (<kbd>F8</kbd> <kbd>F7</kbd> <kbd>Shift+F8</kbd>), run to the caret, add watches, and evaluate any expression in the stopped frame.</p></div>
+        <div class="card"><h3>Programs, scripts, and Unity</h3><p>Cargo binaries, Go mains, Odin packages, package.json scripts and any TS or JS file run or debug from a Run icon beside <code>main</code>. Unity's editor attaches.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature" id="tests">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">Test runner</div>
+          <h2>Every test in a tree, every failure where it happened</h2>
+          <p>Run the test under the caret, a module, a file or the whole crate. Results fill in live,
+            each test keeps its own output, and the gutter marks which passed and which failed.</p>
+          <ul>
+            <li><strong>Rust</strong> with cargo, unit and integration tests alike</li>
+            <li><strong>Odin</strong> with <code>odin test</code>, one procedure or the package</li>
+            <li><strong>TypeScript and JavaScript</strong> with vitest or jest</li>
+            <li><strong>Go</strong> with <code>go test</code>, subtests nested under theirs</li>
+            <li><strong>Rerun Failed</strong> runs only what broke; any test in the tree debugs on its own</li>
+          </ul>
+        </div>
+        <div class="tabbed">
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="true" data-tab="rust">Rust</button>
+            <button role="tab" aria-selected="false" data-tab="odin">Odin</button>
+            <button role="tab" aria-selected="false" data-tab="ts">TypeScript</button>
+          </div>
+          <figure class="shot shown" data-pane="rust"><img loading="lazy" src="images/tests-rust.png" alt="Rust tests in a tree, one failed, with its assertion's output beside it" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="odin"><img loading="lazy" src="images/tests-odin.png" alt="An Odin package's tests, all passed" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="ts"><img loading="lazy" src="images/tests-ts.png" alt="Vitest tests grouped under their describe block" width="2880" height="1800"></figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature flip" id="insight">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">Code insight</div>
+          <h2>Real language servers, IntelliJ's keys</h2>
+          <p>rust-analyzer, ols, the TypeScript server, gopls and csharp-ls, installed for you the
+            first time they're needed, into Gleipnir's own folder.</p>
+          <ul>
+            <li><strong>Completion</strong> as you type, with parameter info</li>
+            <li><strong>Ctrl+B</strong> and Ctrl+click to the declaration; on a declaration, its usages</li>
+            <li><strong>Implementations, usages, file structure</strong></li>
+            <li><strong>Rename</strong> across files, <strong>quick fixes</strong> on <kbd>Alt+Enter</kbd>, <strong>Reformat</strong></li>
+            <li><strong>Problems</strong> for the whole project, <kbd>F2</kbd> to the next one</li>
+          </ul>
+        </div>
+        <div class="tabbed">
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="true" data-tab="completion">Completion</button>
+            <button role="tab" aria-selected="false" data-tab="hover">Documentation</button>
+            <button role="tab" aria-selected="false" data-tab="problems">Problems</button>
+          </div>
+          <figure class="shot shown" data-pane="completion"><img loading="lazy" src="images/completion-rust.png" alt="Completion in Rust, listing methods with their signatures" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="hover"><img loading="lazy" src="images/hover-ts.png" alt="A TypeScript function's signature and documentation on hover" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="problems"><img loading="lazy" src="images/problems-ts.png" alt="A type error underlined in the editor and listed in Problems" width="2880" height="1800"></figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature" id="search">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">Search Everywhere</div>
+          <h2>Double Shift, and type</h2>
+          <p>Files, classes, symbols and actions in one list, matched the way you think:
+            <code>usrCtl</code> finds <code>UserController</code>. Symbols come from Gleipnir's own index,
+            so they're there before a language server has finished loading.</p>
+          <p>Or go straight to what you want: <kbd>Ctrl+Shift+N</kbd> for a file, <kbd>Ctrl+N</kbd> for a
+            class, <kbd>Ctrl+E</kbd> for recent files, <kbd>Ctrl+Shift+F</kbd> to find in files.</p>
+        </div>
+        <figure class="shot"><img loading="lazy" src="images/search.png" alt="Search Everywhere listing a test, a method and an integration test for 'reorder'" width="2880" height="1800"></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature flip" id="git">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">Git</div>
+          <h2>The Commit window and the log you know</h2>
+          <ul>
+            <li><strong>Changes in the gutter</strong> as you type, with Rollback for a block</li>
+            <li><strong>Commit</strong> what's ticked, amend, and push (<kbd>Ctrl+K</kbd>, <kbd>Ctrl+Shift+K</kbd>)</li>
+            <li><strong>The log</strong> with its branch graph, and each commit's files</li>
+            <li><strong>Blame</strong> in the gutter, <strong>diffs</strong> side by side, <strong>merges</strong> with conflicts resolved in three panes</li>
+            <li><strong>Interactive rebase</strong>: pick, reword, fixup and drop</li>
+          </ul>
+        </div>
+        <div class="tabbed">
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="true" data-tab="log">Log</button>
+            <button role="tab" aria-selected="false" data-tab="commit">Commit</button>
+          </div>
+          <figure class="shot shown" data-pane="log"><img loading="lazy" src="images/git-log.png" alt="The Git log with branches and a merge drawn as a graph" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="commit"><img loading="lazy" src="images/commit.png" alt="The Commit window with a changed file ticked, its change marked in the gutter" width="2880" height="1800"></figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature" id="agents">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">Coding agents</div>
+          <h2>Claude Code and Codex, beside your code</h2>
+          <p>The Agents window runs your own installed agent, signed in by you: <kbd>Ctrl+Esc</kbd>
+            opens Claude Code. Gleipnir installs none and never sees their credentials.</p>
+          <ul>
+            <li><strong>Tabs that come back</strong>: Claude Code's conversations resume when the project opens again, until you close the tab</li>
+            <li><strong>Send to Agent</strong> (<kbd>Ctrl+Alt+K</kbd>) types the file and selected lines in, as <code>@src/main.rs#L10-20</code></li>
+            <li><strong>IDE tools over MCP</strong>: open files, problems, test results, definitions and usages, running tests, and edits you accept change by change</li>
+          </ul>
+        </div>
+        <figure class="shot"><img loading="lazy" src="images/agents.png" alt="The Agents window offering Claude Code and Codex" width="2880" height="1800"></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature flip" id="projects">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">Projects and SDKs</div>
+          <h2>Open a folder and start</h2>
+          <p>Gleipnir finds each language's SDKs — rustup toolchains, mise and asdf installs, Odin,
+            Node, Go, .NET — and installs the language servers and debuggers it needs. A project
+            remembers its layout, tabs, breakpoints and agent tabs.</p>
+          <ul>
+            <li><strong>New Project</strong>: Rust, Go, TypeScript (with vitest), C#, Odin, or empty, with an SDK it can download</li>
+            <li><strong>Manage Projects</strong>: open, rename and remove the ones you've had open</li>
+            <li><strong>Settings</strong> with a search over every page, applied at once</li>
+          </ul>
+        </div>
+        <div class="tabbed">
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="true" data-tab="welcome">Welcome</button>
+            <button role="tab" aria-selected="false" data-tab="languages">Languages &amp; Tools</button>
+            <button role="tab" aria-selected="false" data-tab="settings">Settings</button>
+          </div>
+          <figure class="shot shown" data-pane="welcome"><img loading="lazy" src="images/welcome.png" alt="The welcome screen listing recent projects to open, rename or remove" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="languages"><img loading="lazy" src="images/languages.png" alt="Languages and Tools, listing Rust toolchains and Go SDKs found on the machine" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="settings"><img loading="lazy" src="images/settings.png" alt="Settings, on its Appearance page" width="2880" height="1800"></figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="feature wide" id="more">
+    <div class="wrap">
+      <div class="grid">
+        <div class="text">
+          <div class="eyebrow">And the rest</div>
+          <h2>An editor that stays out of your way</h2>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card"><h3>Multi-cursor and splits</h3><p>Add carets above and below, the next occurrence, or all of them. Split any tab right or down.</p></div>
+        <div class="card"><h3>Smart indentation</h3><p>Enter and Tab put the caret where the code says it belongs. Indentation follows <code>.editorconfig</code> and Prettier's config.</p></div>
+        <div class="card"><h3>Auto-save</h3><p>On by default, after a pause and when the window loses focus, or only once the file has no errors.</p></div>
+        <div class="card"><h3>Suggestions on your machine</h3><p>Grey completions as you type from a small local code model run by llama.cpp. Nothing leaves your computer.</p></div>
+        <div class="card"><h3>Themes as files</h3><p>A theme is a TOML file in the themes folder, applied the moment it's saved — easy for you, or an agent, to make.</p></div>
+        <div class="card"><h3>Terminal</h3><p>Tabs of shells in the project folder (<kbd>Alt+F12</kbd>). Ctrl+click a <code>path:line</code> in the output to open it.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="install" id="install">
+    <div class="wrap">
+      <h2>Install Gleipnir</h2>
+      <p>Get the newest release from GitHub. Once installed, it keeps itself up to date and offers a
+        restart when a new version is ready.</p>
+      <div class="two">
+        <div class="card">
+          <h3>Linux (Arch, Omarchy)</h3>
+          <p>Download <code>gleipnir-&lt;version&gt;-linux-x86_64.tar.gz</code>, unpack it and run the installer. It goes into <code>~/.local</code>.</p>
+          <pre><code>tar xzf gleipnir-*-linux-x86_64.tar.gz
+cd gleipnir-*/ &amp;&amp; ./install.sh
+gleipnir path/to/project</code></pre>
+        </div>
+        <div class="card">
+          <h3>macOS (Apple silicon)</h3>
+          <p>Open <code>Gleipnir-&lt;version&gt;-macos-arm64.dmg</code> and drag Gleipnir into Applications. Until releases are signed, allow the first launch once:</p>
+          <pre><code>xattr -dr com.apple.quarantine /Applications/Gleipnir.app</code></pre>
+        </div>
+      </div>
+      <p style="text-align:center;margin-top:30px">
+        <a class="button primary" href="https://github.com/Setekh/gleipnir/releases/latest">Download the latest release</a>
+        &nbsp;
+        <a class="button" href="docs.html#building">Build from source</a>
+      </p>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap">
+      <span>Gleipnir — the fetter that held the wolf, made of things that don't exist.</span>
+      <span class="links">
+        <a href="docs.html">Guide</a>
+        <a href="https://github.com/Setekh/gleipnir/releases">Releases</a>
+        <a href="https://github.com/Setekh/gleipnir">Source</a>
+      </span>
+    </div>
+  </footer>
+
+  <script>
+    // A screenshot opens full size.
+    for (const img of document.querySelectorAll(".shot img")) {
+      img.style.cursor = "zoom-in";
+      img.addEventListener("click", () => window.open(img.src, "_blank"));
+    }
+    // Each row of tabs shows the picture it names, in its own group.
+    for (const group of document.querySelectorAll(".tabbed")) {
+      group.addEventListener("click", (event) => {
+        const tab = event.target.closest("[data-tab]");
+        if (!tab) return;
+        for (const t of group.querySelectorAll("[data-tab]")) {
+          t.setAttribute("aria-selected", String(t === tab));
+        }
+        for (const pane of group.querySelectorAll("[data-pane]")) {
+          pane.classList.toggle("shown", pane.dataset.pane === tab.dataset.tab);
+        }
+      });
+    }
+  </script>
+</body>
+</html>

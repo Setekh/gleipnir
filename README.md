@@ -1,17 +1,75 @@
-# Gleipnir
+<p align="center"><img src="packaging/icon/gleipnir-256.png" width="112" alt="Gleipnir's icon"></p>
 
-An IDE written in Rust on [GPUI](https://gpui.rs), for TypeScript, JavaScript, Odin, Rust, Go and
-C#, with Markdown, JSON, HTML and CSS, and Unity projects (see [docs/UNITY.md](docs/UNITY.md)).
+<h1 align="center">Gleipnir</h1>
 
-Status: a project-based editor with a file tree, tabs, split panes, image and SVG previews,
-multi-cursor editing, IntelliJ-style Search Everywhere, per-project SDKs with managed tool installs,
-and code intelligence from language servers: completion, documentation, go to declaration and
-implementations, usages, problems, rename, quick fixes and reformatting. Programs run and debug from
-the IDE in TypeScript, JavaScript, Odin, Rust and Go, IntelliJ style: breakpoints in the gutter
-(conditions, hit counts, logpoints), stepping, frames, a variables tree with watches, values shown
-beside the code, and a console. Git works as in IntelliJ too: changes in the gutter, the Commit
-window, a log with its branch graph, blame, merges and interactive rebase. See
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [docs/ROADMAP.md](docs/ROADMAP.md)
+<p align="center"><b>A native IDE that debugs your tests in Rust, Odin and TypeScript.</b><br>
+IntelliJ's way of working — Search Everywhere, Ctrl+B, breakpoints in the gutter, a test tree, a
+Commit window — in an app written in Rust on <a href="https://gpui.rs">GPUI</a>.</p>
+
+<p align="center">
+  <a href="https://github.com/Setekh/gleipnir/releases/latest">Download</a> ·
+  <a href="https://setekh.github.io/gleipnir/">Website</a> ·
+  <a href="https://setekh.github.io/gleipnir/docs.html">Guide</a> ·
+  <a href="https://setekh.github.io/gleipnir/docs.html#shortcuts">Shortcuts</a>
+</p>
+
+![A Rust test stopped at a breakpoint in the code it calls, with values beside each line, the call stack and the variables](site/images/debug-rust.png)
+
+For TypeScript, JavaScript, Odin, Rust, Go and C#, with Markdown, JSON, HTML and CSS, and Unity
+projects (see [docs/UNITY.md](docs/UNITY.md)). Linux (Arch, Omarchy) and macOS on Apple silicon.
+
+## Highlights
+
+### Debug a test, not just a program
+
+Put the caret in a test and press Ctrl+Shift+F9: only that test runs, under lldb-dap for Rust and
+Odin, js-debug for TypeScript or delve for Go, and stops at your breakpoints with values beside the
+code, the frames and a variables tree. Breakpoints take conditions, hit counts and log messages.
+
+| Odin, through lldb-dap | TypeScript and vitest, through js-debug |
+| --- | --- |
+| ![An Odin test stopped inside the procedure it calls](site/images/debug-odin.png) | ![A vitest test stopped in the TypeScript it calls](site/images/debug-ts.png) |
+
+### Every test in a tree
+
+cargo, `odin test`, vitest, jest and `go test`, from the caret, a module, a file or the whole
+project. Results fill in live, each failure keeps its own output, the gutter marks what passed, and
+Rerun Failed runs only what broke.
+
+![Rust tests in a tree, one failed, with its assertion's output](site/images/tests-rust.png)
+
+### Code insight from real language servers
+
+rust-analyzer, ols, the TypeScript server, gopls and csharp-ls, installed the first time they're
+needed: completion, documentation, go to declaration and implementations, usages, rename, quick
+fixes, reformatting and Problems, on IntelliJ's keys. Double Shift searches files, classes, symbols
+and actions at once.
+
+| Completion | Search Everywhere |
+| --- | --- |
+| ![Completion in Rust](site/images/completion-rust.png) | ![Search Everywhere](site/images/search.png) |
+
+### Git as IntelliJ has it
+
+Changes in the gutter as you type, the Commit window, a log with its branch graph, blame, side by
+side diffs, three-way merges and interactive rebase, all on your own `git`.
+
+![The Git log's branch graph](site/images/git-log.png)
+
+### Coding agents beside your code
+
+Ctrl+Esc opens your own Claude Code in the Agents window, signed in by you; Codex is a click away.
+Claude Code's tabs resume their conversations when the project opens again, Ctrl+Alt+K sends the
+selection to the agent, and each window serves the IDE's tools to agents over MCP.
+
+### And
+
+Multi-cursor editing, split panes, smart indentation, auto-save, suggestions from a small local
+model, themes as TOML files, a terminal, per-project SDKs with managed tool installs, New Project and
+Manage Projects, and updates that install themselves. The [guide](https://setekh.github.io/gleipnir/docs.html)
+covers it all.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [docs/ROADMAP.md](docs/ROADMAP.md)
 for the plan.
 
 ## Building
@@ -116,75 +174,25 @@ searches much harder, and has found real bugs that the default run missed.
   extraction.
 - `crates/text`: rope buffer, undo, selections, and every editing command as a pure function.
 - `crates/test_support`: helpers shared by the UI tests.
+- `site`: the website and its screenshots, the demo projects they're taken of, and the scenes
+  `script/screenshots` plays.
 - `packaging`: the app icon; for macOS the `Info.plist` and the disk image window (`dmg.py` for
   dmgbuild, and its background); for Linux the launcher and `install.sh`.
 
 ## Configuration
 
-Settings (`Cmd+,`, or the gear in the toolbar) has pages for appearance, the editor, code style,
-the keymap, languages and tools, run and debug, and packages, with a search over all of them.
-Changes take effect at once and are kept in `~/.config/gleipnir/settings.json`.
-Gleipnir also reads `settings.json` again whenever it changes, so it can be edited by hand.
+Settings (`Cmd+,`, or Ctrl+Alt+S on Linux) are kept in `~/.config/gleipnir/settings.json`, themes are
+TOML files in `~/.config/gleipnir/themes`, and key bindings added by hand go in
+`~/.config/gleipnir/keymap.conf`. Each project's layout is saved outside the project, in
+`~/Library/Application Support/Gleipnir` on macOS and `~/.local/state/gleipnir` on Linux. The
+[guide](https://setekh.github.io/gleipnir/docs.html) explains each, with every shortcut.
 
-Themes are TOML files in `~/.config/gleipnir/themes`, which has a README with every key and full
-examples of the built-in themes. A theme saved there, or changed, shows at once, so an AI agent can
-make or tweak one by writing the file and switch to it in `settings.json`:
+## Website
 
-    name = "Midnight"
-    appearance = "dark"     # the built-in theme anything left out comes from
-
-    [colors]
-    background = "#0b0e14"
-    accent = "#7aa2f7"
-
-    [syntax]
-    keyword = "#bb9af7"
-
-Grey suggestions appear after the cursor as you type, with how likely each is; Tab takes one,
-Option+Right (Ctrl+Right on Linux) takes its next word, and Cmd+Right (End) its next line. On a
-blank line, or after one that opens a block, a suggestion can run to several lines. They come
-from the file itself, and from a small code model (Qwen2.5-Coder, 531 MB) that Gleipnir runs on
-your machine with llama.cpp, downloaded the first time it's needed, shown related pieces of your
-other open files too. Nothing is sent anywhere. Settings → Editor turns them off, picks the model,
-or sets how sure they must be.
-
-The terminal (Alt+F12) has tabs of shells in the project folder; Cmd+T opens another, Cmd+W
-closes one, and Cmd-clicking a `path:line` in the output opens it. Its 16 colors are a theme's
-`[terminal]` section. Coding agents have a tool window of their own on the right, Agents, with
-tabs like the terminal's: Cmd+Esc opens Claude Code there, and its + menu Codex. Each is your own installed tool, started through your shell as typing its
-name would start it, signed in by you; Gleipnir installs none, and handles no credentials.
-Cmd+Alt+K types the editor's file and selected lines into the agent's tab, as
-`@src/main.rs#L10-20`.
-
-Coding agents such as Claude Code can work in the IDE through MCP. Each window serves tools on a
-socket only you can open: the open files and the selection, problems, test results, Git status,
-definitions and usages, running tests and programs, and edits made in open files (unsaved, one
-undo step) or proposed for you to accept change by change. An agent connects by running
-`gleipnir mcp`, with the window's socket in `GLEIPNIR_SOCKET`. Agents are your own installed
-programs, signed in by you: Gleipnir never sees their credentials or what they send.
-
-Indentation follows the project where it says: `.editorconfig`, and for the files Prettier formats,
-Prettier's config (`.prettierrc` in JSON, JSON5, YAML or TOML, `prettier.config.js` and the like,
-or `package.json`'s `prettier`), over the language's own and the Code Style settings.
-
-Key bindings added in Settings, or by hand, are kept in `~/.config/gleipnir/keymap.conf`, one per
-line:
-
-    # keys = action, optionally `in` a context
-    cmd-k = editor::DuplicateLine
-    ctrl-j = editor::MoveDown in Editor
-
-Mistakes are reported in the status bar, and don't stop the rest of the file from loading.
-
-Tool windows dock on the left, the bottom or the right: drag a window's button on the side rail
-to another group of buttons (the bottom dock's are the lower ones on the left rail), or onto
-another button to go before it. Where they are is kept with each project's layout.
-
-Languages & Tools (`Cmd+;`) shows each language's SDK and tools. Tools Gleipnir installs go into its
-state folder, never system-wide, the first time they're needed, unless that's turned off in
-Settings. Each project's layout is saved outside
-the project, in `~/Library/Application Support/Gleipnir` on macOS
-and `~/.local/state/gleipnir` on Linux.
+The website is the static pages in `site/`: `index.html`, the guide in `docs.html`, and the
+screenshots in `site/images`. `script/screenshots` takes the screenshots again from the real app, on
+Linux under Hyprland: it makes demo projects in Rust, Odin and TypeScript (`site/demo`) and plays the
+scenes in `site/scenes` against them, each window fullscreen on a virtual monitor of its own.
 
 ## Build notes
 

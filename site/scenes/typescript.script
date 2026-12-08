@@ -1,0 +1,68 @@
+# The TypeScript demo, cart: debugging a vitest test through js-debug, the file's tests, hover
+# documentation and a type error in Problems.
+wait-timeout 180
+wait 1500
+open {dir}/src/cart.ts
+wait-state /language_servers/typescript running
+wait-idle
+
+# A breakpoint in subtotal, reached from the test that calls it, on the loop's second pass.
+cursor 17:5
+action debugger::ToggleBreakpoint
+open {dir}/src/cart.test.ts
+cursor 12:5
+action debugger::DebugFile
+wait-state /panels/debug/launch/status Paused
+wait-match /editor/path cart.ts
+wait-state /editor/execution_line 17
+action debugger::Resume
+wait-match /panels/debug/variable_rows sum = 900
+wait 1000
+dump {shots}/debug-ts.json
+wait 1500
+action debugger::RemoveAllBreakpoints
+action debugger::Resume
+wait-match /panels/debug/launch/status Finished
+
+# The file's tests, in a tree under their describe.
+open {dir}/src/cart.test.ts
+cursor 1:1
+action debugger::RunFile
+wait-match /panels/run/status Finished with exit code 0
+wait-state /panels/run/test_summary 3 passed of 3
+cursor 15:5
+wait 800
+dump {shots}/tests-ts.json
+wait 1500
+
+# Hover: the signature and its documentation.
+open {dir}/src/cart.ts
+cursor 24:20
+action editor::ShowHover
+wait-match /editor/hover subtotal(items: LineItem[]): number
+wait 800
+dump {shots}/hover-ts.json
+wait 1500
+key escape
+
+# A type error, underlined and listed in Problems.
+open {dir}/src/main.ts
+cursor 8:1
+key end
+key enter
+type total(items,\s"SPRING");
+do Save
+wait-match /editor/diagnostics Error
+action code_nav::ShowProblems
+wait-match /panels/problems/problems main.ts
+wait 1000
+dump {shots}/problems-ts.json
+wait 1500
+
+# The Agents tool window, before any agent's started: your own installed ones, one click away.
+key escape
+action terminal::ToggleAgents
+wait 1500
+dump {shots}/agents.json
+wait 1500
+quit
