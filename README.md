@@ -56,16 +56,26 @@ side diffs, three-way merges and interactive rebase, all on your own `git`.
 
 ![The Git log's branch graph](site/images/git-log.png)
 
-### Coding agents beside your code
+### AI: coding agents, wired into the IDE
 
 Ctrl+Esc opens your own Claude Code in the Agents window, signed in by you; Codex is a click away.
-Claude Code's tabs resume their conversations when the project opens again, Ctrl+Alt+K sends the
-selection to the agent, and each window serves the IDE's tools to agents over MCP.
+Gleipnir holds no API keys and never sees what they send. Claude Code's tabs resume their
+conversations when the project opens again, and Ctrl+Alt+K sends the selection to the agent.
+
+Every window is also an **MCP server** for its project, and agents started from it are connected
+automatically: they read your open files with their unsaved edits, your selection and Problems,
+find definitions and usages through the language server, run tests and programs through
+Gleipnir's runner, and edit open files as one undoable step — or **propose an edit** for you to
+review change by change:
+
+![An edit proposed by an agent over MCP, shown as a diff to accept or reject change by change](site/images/review.png)
+
+Any MCP client can connect with `gleipnir mcp`. And as you type, grey suggestions come from a small
+code model (Qwen2.5-Coder) that Gleipnir runs on your machine with llama.cpp; nothing leaves it.
 
 ### And
 
-Multi-cursor editing, split panes, smart indentation, auto-save, suggestions from a small local
-model, themes as TOML files, a terminal, per-project SDKs with managed tool installs, New Project and
+Multi-cursor editing, split panes, smart indentation, auto-save, themes as TOML files, a terminal, per-project SDKs with managed tool installs, New Project and
 Manage Projects, and updates that install themselves. The [guide](https://setekh.github.io/gleipnir/docs.html)
 covers it all.
 

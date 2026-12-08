@@ -59,6 +59,21 @@ wait 1000
 dump {shots}/problems-ts.json
 wait 1500
 
+# An agent's proposed edit, through the window's MCP tools as an agent calls them: a diff to
+# accept or reject change by change.
+key escape
+do Save
+open {dir}/src/cart.ts
+cursor 13:17
+mcp propose_edit {"path": "src/cart.ts", "old_text": "  let sum = 0;\n  for (const item of items) {\n    const line = item.price * item.quantity;\n    sum += line;\n  }\n  return sum;", "new_text": "  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);", "wait_seconds": 2}
+expect-mcp pending
+wait-state /modal DiffView
+wait 1200
+dump {shots}/review.json
+wait 1500
+key escape
+wait-state /modal null
+
 # The Agents tool window, before any agent's started: your own installed ones, one click away.
 key escape
 action terminal::ToggleAgents

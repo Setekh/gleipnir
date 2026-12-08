@@ -46,7 +46,7 @@
       <ol>
         <li><a href="#git">Git</a></li>
         <li><a href="#terminal">Terminal</a></li>
-        <li><a href="#agents">Coding agents</a></li>
+        <li><a href="#agents">Coding agents &amp; AI</a></li>
       </ol>
       <h4>Set up</h4>
       <ol>
@@ -254,18 +254,63 @@ cd gleipnir-&lt;version&gt;-linux-x86_64 &amp;&amp; ./install.sh</code></pre>
         <kbd>Ctrl+Shift+W</kbd> closes one. Ctrl+click a <code>path:line</code> in the output to open it.
         The terminal's 16 colors come from the theme.</p>
 
-      <h2 id="agents">Coding agents</h2>
+      <h2 id="agents">Coding agents and AI</h2>
       <p>The Agents window, on the right, runs coding agents in tabs like the terminal's.
         <kbd>Ctrl+Esc</kbd> opens Claude Code, and the + menu Codex. Each is your own installed program,
         started through your shell as typing its name would start it, signed in by you. Gleipnir
-        installs none and never sees their credentials or what they send.</p>
+        installs none, holds no API keys, and never sees their credentials or what they send. If one
+        isn't installed, its tab says how to install it.</p>
       <figure class="shot"><img loading="lazy" src="images/agents.png" alt="The Agents window" width="2880" height="1800"></figure>
+      <h3>Tabs and conversations</h3>
       <ul>
-        <li><strong>Conversations come back.</strong> Claude Code's tabs are saved with the project and resume their conversations when it opens again. If you <code>/exit</code>, the tab stays: press Enter in it, click Resume, or hide and show the Agents window to go on.</li>
-        <li><strong>Closing a tab ends it</strong>, so Gleipnir asks first, with "Don't show this again" (Settings › Appearance has it too).</li>
-        <li><strong>Send to Agent</strong>: <kbd>Ctrl+Alt+K</kbd> types the current file and selected lines into the agent's tab, as <code>@src/main.rs#L10-20</code>.</li>
-        <li><strong>IDE tools over MCP.</strong> Each window serves tools to agents on a socket only you can open: the open files and selection, problems, test results, Git status, definitions and usages, running tests and programs, and edits — made in open files as one undo step, or proposed for you to accept change by change. An agent connects by running <code>gleipnir mcp</code>.</li>
+        <li><strong>Conversations come back.</strong> Each Claude Code tab is started with a session id Gleipnir keeps, and saved with the project. When the project opens again, the tab resumes its conversation; one that was never used starts fresh under the same id.</li>
+        <li><strong>After <code>/exit</code></strong> the tab stays, with a bar under it: press Enter in it, click Resume, ask for the agent again, or hide and show the Agents window, and it goes on with the same conversation.</li>
+        <li><strong>Closing a tab ends it</strong>, so Gleipnir asks first, with "Don't show this again" (Settings › Appearance › Ask before closing an agent tab).</li>
+        <li><strong>Send to Agent</strong>: <kbd>Ctrl+Alt+K</kbd> types the current file and selected lines into the agent's tab, as <code>@src/main.rs#L10-20</code>, without pressing Enter.</li>
       </ul>
+      <h3>The IDE as an MCP server</h3>
+      <p>Each window with a project is an <a href="https://modelcontextprotocol.io">MCP</a> server for
+        it. An agent started from the Agents window is connected automatically, with guidance on when to
+        use the tools: for Claude Code a skill in a plugin loaded for that session, for Codex the
+        session's developer instructions. Nothing is written to your agent's own configuration.</p>
+      <table>
+        <tr><th>Tool</th><th>What it does</th></tr>
+        <tr><td><code>get_open_files</code></td><td>The open tabs, which one you're looking at, and which have unsaved edits</td></tr>
+        <tr><td><code>get_selection</code></td><td>What you've selected, with its lines, or the caret's line — so "fix this" means what you're pointing at</td></tr>
+        <tr><td><code>read_file</code></td><td>A file as Gleipnir has it, unsaved edits included, or some of its lines</td></tr>
+        <tr><td><code>get_problems</code></td><td>Errors and warnings, as the Problems window shows them</td></tr>
+        <tr><td><code>get_git_status</code></td><td>The branch, what's changed, and any merge or rebase in progress</td></tr>
+        <tr><td><code>find_definition</code>, <code>find_usages</code></td><td>From the language server, by position or by a symbol's name</td></tr>
+        <tr><td><code>run_tests</code>, <code>get_test_results</code></td><td>Runs a file's tests, the one on a line, or one by name, through Gleipnir's test runner, and reports each failure with its output</td></tr>
+        <tr><td><code>run_configuration</code></td><td>Lists the project's run configurations, or runs one and reports its output</td></tr>
+        <tr><td><code>open_file</code></td><td>Shows you a file at a line, optionally selecting a range, without taking focus</td></tr>
+        <tr><td><code>edit_file</code>, <code>save_file</code></td><td>Replaces text in the open file as one step you can undo, left unsaved until it, or you, saves</td></tr>
+        <tr><td><code>propose_edit</code>, <code>get_proposal</code></td><td>Offers a change as a diff for you to accept or reject change by change, and waits for your decision</td></tr>
+      </table>
+      <figure class="shot"><img loading="lazy" src="images/review.png" alt="An edit proposed by an agent, as a diff to review" width="2880" height="1800"></figure>
+      <p>A proposed edit opens beside the file as it is now, with ✓ and ✕ on each change and Accept All
+        and Reject All. What you accept lands in the open file as an undoable step. If the file changed
+        while you were deciding — say, another agent edited it — the proposal is merged onto it as git
+        would, so the other edit isn't undone.</p>
+      <h3>Privacy</h3>
+      <p>Each window listens on a Unix socket in a folder only your user can enter. The tools reach only
+        that window's project: a path that leads outside it, by <code>..</code> or through a link, is
+        refused.</p>
+      <h3>Other MCP clients</h3>
+      <p><code>gleipnir mcp</code> is a stdio MCP server that connects to the window named by
+        <code>GLEIPNIR_SOCKET</code> (set for agents started from Gleipnir), or by
+        <code>--socket &lt;path&gt;</code>. Any client that starts MCP servers can use it:</p>
+      <pre><code>{
+  "mcpServers": {
+    "gleipnir": { "command": "gleipnir", "args": ["mcp"] }
+  }
+}</code></pre>
+      <h3>Suggestions from a local model</h3>
+      <p>Besides agents, Gleipnir suggests as you type (see <a href="#editing">Editing</a>): from the file
+        itself, and from Qwen2.5-Coder run on your machine by llama.cpp, shown the related parts of your
+        other open files. On a blank line, or after one that opens a block, a suggestion can run to
+        several lines. The model downloads the first time it's needed and is checked against its
+        checksum; nothing you type is sent anywhere.</p>
 
       <h2 id="languages">Languages &amp; tools</h2>
       <p>Settings › Languages &amp; Tools (<kbd>Ctrl+Alt+Shift+S</kbd>) shows each language's SDK and
