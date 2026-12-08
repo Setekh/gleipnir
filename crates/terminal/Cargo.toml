@@ -11,11 +11,13 @@ name = "gleipnir_terminal"
 alacritty_terminal = "0.26"
 anyhow.workspace = true
 futures.workspace = true
+gleipnir-core.workspace = true
 gleipnir-editor.workspace = true
 gleipnir-packages.workspace = true
 gleipnir-ui.workspace = true
 gleipnir-workspace.workspace = true
 gpui.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

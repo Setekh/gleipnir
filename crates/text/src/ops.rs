@@ -297,7 +297,53 @@ impl EditContext<'_> {
         true
     }
 
-    /// Splits the line, keeping indentation and adding a level after an opening bracket.
+    /// How wide indentation is on screen, with tabs to their stops.
+    fn indent_width(&self, whitespace: &str) -> usize {
+        display_column(whitespace, whitespace.len(), self.config.tab_size)
+    }
+
+    /// The indentation `line` should have, by the code above it, as IntelliJ's smart indent
+    /// judges it: the last line with something on it, a level deeper if that ends with an
+    /// opening bracket, and a level shallower if this line starts with a closing one.
+    fn expected_indent(&self, line: usize) -> String {
+        let unit = self.config.indent_unit();
+        let opens = |c: char| c != '"' && c != '\'' && self.config.closer_for(c).is_some();
+        let closes = |c: char| {
+            self.config
+                .pairs
+                .iter()
+                .any(|(open, close)| open != close && *close == c)
+        };
+        let mut indent = String::new();
+        // Far enough to find the code around a run of blank lines, without scanning a file.
+        for above in (line.saturating_sub(1000)..line).rev() {
+            let text = self.buffer.line(above);
+            let code = text.trim_end();
+            if code.trim_start().is_empty() {
+                continue;
+            }
+            indent = self.buffer.leading_whitespace(above);
+            if code.chars().last().is_some_and(opens) {
+                indent.push_str(&unit);
+            }
+            break;
+        }
+        let first = self.buffer.line(line).trim_start().chars().next();
+        if first.is_some_and(closes) {
+            if indent.ends_with(&unit) {
+                indent.truncate(indent.len() - unit.len());
+            } else if indent.ends_with('\t') {
+                indent.pop();
+            } else {
+                let spaces = indent.len() - indent.trim_end_matches(' ').len();
+                indent.truncate(indent.len() - spaces.min(self.config.tab_size));
+            }
+        }
+        indent
+    }
+
+    /// Splits the line, keeping indentation and adding a level after an opening bracket. On a
+    /// blank line, which has none to keep, it's the indentation the code around calls for.
     pub fn newline(&mut self) -> Vec<AppliedEdit> {
         let unit = self.config.indent_unit();
         let plans = self
@@ -307,7 +353,15 @@ impl EditContext<'_> {
                 let range = selection.range();
                 let point = self.buffer.offset_to_point(range.start);
                 let whitespace = self.buffer.leading_whitespace(point.line);
-                let indent = &whitespace[..whitespace.len().min(point.col)];
+                let mut indent = whitespace[..whitespace.len().min(point.col)].to_string();
+                let blank = self.buffer.line(point.line).trim().is_empty();
+                if blank && selection.is_empty() {
+                    let expected = self.expected_indent(point.line);
+                    if self.indent_width(&expected) > self.indent_width(&indent) {
+                        indent = expected;
+                    }
+                }
+                let indent = indent.as_str();
 
                 // Leave no trailing whitespace behind when pressing enter on a blank line.
                 let line_start = self.buffer.line_start(point.line);
@@ -568,10 +622,21 @@ impl EditContext<'_> {
             .iter()
             .map(|selection| {
                 let range = selection.range();
+                let point = self.buffer.offset_to_point(range.start);
+                // In a line's indentation, short of where the code around says it should be:
+                // straight there, as IntelliJ's smart Tab does.
+                let whitespace = self.buffer.leading_whitespace(point.line);
+                if selection.is_empty() && point.col <= whitespace.len() {
+                    let expected = self.expected_indent(point.line);
+                    if self.indent_width(&expected) > self.indent_width(&whitespace) {
+                        let start = self.buffer.line_start(point.line);
+                        let head = expected.len();
+                        return Plan::replace(start..start + whitespace.len(), expected, head);
+                    }
+                }
                 if self.config.hard_tabs {
                     return Plan::insert(range, "\t");
                 }
-                let point = self.buffer.offset_to_point(range.start);
                 let line = self.buffer.line(point.line);
                 let column = display_column(&line, point.col, self.config.tab_size);
                 let width = self.config.tab_size - column % self.config.tab_size;

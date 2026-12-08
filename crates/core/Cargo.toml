@@ -17,6 +17,7 @@ gleipnir-packages.workspace = true
 gleipnir-syntax.workspace = true
 gleipnir-text.workspace = true
 gpui.workspace = true
+globset = "0.4"
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true

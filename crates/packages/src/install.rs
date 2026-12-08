@@ -9,7 +9,7 @@ use crate::tools::{managed_binary, platform_binary};
 use anyhow::{Context as _, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::io::Read as _;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -188,7 +188,7 @@ fn install_into(
             if asset.format == ArchiveFormat::Binary {
                 fs::write(&executable, &bytes)?;
             } else {
-                extract(&bytes, asset.format, dir)?;
+                extract(std::io::Cursor::new(&bytes), asset.format, dir)?;
             }
             if !executable.exists() {
                 bail!("the download doesn't contain {}", platform_binary(binary));
@@ -203,7 +203,7 @@ fn install_into(
     }
 }
 
-fn run(command: &mut Command, what: &str) -> Result<()> {
+pub(crate) fn run(command: &mut Command, what: &str) -> Result<()> {
     let output = command
         .output()
         .with_context(|| format!("couldn't start {what}"))?;
@@ -253,11 +253,12 @@ pub fn verify_sha256(bytes: &[u8], expected: &str) -> Result<()> {
 }
 
 /// Unpacks an archive. Entries that would land outside `dir`, through `..` or absolute paths,
-/// are refused rather than written.
-fn extract(bytes: &[u8], format: ArchiveFormat, dir: &Path) -> Result<()> {
+/// are refused rather than written. It reads from anything seekable, so an SDK's archive of
+/// hundreds of megabytes can be unpacked from the file it was downloaded to.
+pub(crate) fn extract(reader: impl Read + Seek, format: ArchiveFormat, dir: &Path) -> Result<()> {
     match format {
         ArchiveFormat::TarGz => {
-            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(reader));
             for entry in archive.entries()? {
                 let mut entry = entry?;
                 // unpack_in refuses paths that escape the folder.
@@ -272,7 +273,7 @@ fn extract(bytes: &[u8], format: ArchiveFormat, dir: &Path) -> Result<()> {
         }
         ArchiveFormat::Binary => unreachable!("written as it is, not extracted"),
         ArchiveFormat::Zip => {
-            let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+            let mut archive = zip::ZipArchive::new(reader)?;
             for index in 0..archive.len() {
                 let mut file = archive.by_index(index)?;
                 let Some(relative) = file.enclosed_name() else {
@@ -301,7 +302,7 @@ fn extract(bytes: &[u8], format: ArchiveFormat, dir: &Path) -> Result<()> {
     }
 }
 
-fn make_executable(path: &Path) -> Result<()> {
+pub(crate) fn make_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     let mut permissions = fs::metadata(path)?.permissions();
     permissions.set_mode(permissions.mode() | 0o755);
@@ -419,7 +420,7 @@ mod tests {
         }
         let target = dir.path().join("target");
         fs::create_dir(&target).unwrap();
-        assert!(extract(&out.into_inner(), ArchiveFormat::Zip, &target).is_err());
+        assert!(extract(out, ArchiveFormat::Zip, &target).is_err());
         assert!(!dir.path().join("escaped").exists());
     }
 

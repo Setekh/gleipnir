@@ -192,7 +192,12 @@ pub fn detect_sdks(spec: &SdkSpec, env: &Env) -> Vec<Sdk> {
             }
             "dir" => consider(expand_home(value), SdkSource::Known, &mut found),
             "glob" => {
-                for dir in glob_dirs(value) {
+                // Version managers like mise keep links such as `latest` or `1.27` beside the real
+                // folders: name each SDK by its real folder, and drop the links to it.
+                let (links, dirs): (Vec<PathBuf>, Vec<PathBuf>) = glob_dirs(value)
+                    .into_iter()
+                    .partition(|dir| dir.is_symlink());
+                for dir in dirs.into_iter().chain(links) {
                     consider(dir, SdkSource::Known, &mut found);
                 }
             }
@@ -293,6 +298,37 @@ mod tests {
         );
         assert_eq!(found[0].source, SdkSource::EnvVar("GOROOT".into()));
         assert_eq!(found[0].version.as_deref(), Some("1.19"));
+    }
+
+    #[test]
+    fn a_version_managers_alias_links_are_one_sdk_named_by_its_real_folder() {
+        // mise's layout: real version folders, and links to them named by alias.
+        let dir = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(dir.path()).unwrap();
+        let installs = base.join("mise/installs/go");
+        fake_sdk(
+            &installs.join("1.27.4"),
+            "bin/go",
+            "go version go1.27.4 test",
+        );
+        fake_sdk(
+            &installs.join("1.26.2"),
+            "bin/go",
+            "go version go1.26.2 test",
+        );
+        for (alias, target) in [("latest", "1.27.4"), ("1.27", "1.27.4"), ("1", "1.27.4")] {
+            std::os::unix::fs::symlink(installs.join(target), installs.join(alias)).unwrap();
+        }
+        let rule = format!("glob:{}/*", installs.display());
+        let found = detect_sdks(&spec("bin/go", &[&rule]), &Env::from_pairs([("PATH", "")]));
+        let roots: Vec<&Path> = found.iter().map(|s| s.root.as_path()).collect();
+        assert_eq!(
+            roots,
+            [
+                installs.join("1.27.4").as_path(),
+                installs.join("1.26.2").as_path()
+            ]
+        );
     }
 
     #[test]

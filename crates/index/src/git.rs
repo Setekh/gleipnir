@@ -31,6 +31,11 @@ impl GitStatus {
         self.states.is_empty()
     }
 
+    /// Every path with a state: changed files, and the folders holding them.
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.states.keys().map(PathBuf::as_path)
+    }
+
     fn insert(&mut self, path: PathBuf, state: GitState, stop_at: &Path) {
         for ancestor in path.ancestors() {
             if ancestor == stop_at || !ancestor.starts_with(stop_at) {

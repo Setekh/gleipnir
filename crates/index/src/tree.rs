@@ -27,6 +27,31 @@ pub struct DirEntry {
     pub symlink: bool,
 }
 
+/// How the tree is shown, as the Project panel's options set it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ViewOptions {
+    /// Folders before files in each folder, or everything together by name.
+    pub folders_on_top: bool,
+    /// Entries whose names start with a dot.
+    pub show_hidden: bool,
+    /// Entries a gitignore rule matches, which are shown dimmed.
+    pub show_ignored: bool,
+    /// Only what Git says has changed, and the folders leading to it.
+    pub only_changed: bool,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        Self {
+            folders_on_top: true,
+            show_hidden: true,
+            show_ignored: true,
+            only_changed: false,
+        }
+    }
+}
+
 /// One visible line of the tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -336,14 +361,38 @@ impl FileTree {
         true
     }
 
-    /// The visible rows, top to bottom. The root is always first.
+    /// The visible rows, top to bottom, shown the default way. The root is always first.
     pub fn rows(&self) -> Vec<Row> {
+        self.rows_with(&ViewOptions::default(), &|_| true)
+    }
+
+    /// The visible rows as the options say. `changed` tells, for `only_changed`, whether a path
+    /// has changes or, for a folder, holds some. The root is always first.
+    pub fn rows_with(&self, options: &ViewOptions, changed: &dyn Fn(&Path) -> bool) -> Vec<Row> {
         let mut rows = Vec::new();
-        self.push_rows(&self.root, 0, &mut rows);
+        self.push_rows(&self.root, 0, options, changed, &mut rows);
         rows
     }
 
-    fn push_rows(&self, entry: &DirEntry, depth: usize, rows: &mut Vec<Row>) {
+    fn shown(
+        &self,
+        entry: &DirEntry,
+        options: &ViewOptions,
+        changed: &dyn Fn(&Path) -> bool,
+    ) -> bool {
+        (options.show_hidden || !entry.name.starts_with('.'))
+            && (options.show_ignored || !entry.ignored)
+            && (!options.only_changed || changed(&entry.path))
+    }
+
+    fn push_rows(
+        &self,
+        entry: &DirEntry,
+        depth: usize,
+        options: &ViewOptions,
+        changed: &dyn Fn(&Path) -> bool,
+        rows: &mut Vec<Row>,
+    ) {
         let expanded = entry.kind == EntryKind::Dir && self.expanded.contains(&entry.path);
         rows.push(Row {
             entry: entry.clone(),
@@ -351,10 +400,19 @@ impl FileTree {
             expanded,
             loading: expanded && self.loading.contains(&entry.path),
         });
-        if expanded && let Some(children) = self.children.get(&entry.path) {
-            for child in children {
-                self.push_rows(child, depth + 1, rows);
-            }
+        let Some(children) = self.children.get(&entry.path).filter(|_| expanded) else {
+            return;
+        };
+        let mut shown: Vec<&DirEntry> = children
+            .iter()
+            .filter(|child| self.shown(child, options, changed))
+            .collect();
+        // Read folders-first, so only the other order needs sorting.
+        if !options.folders_on_top {
+            shown.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        }
+        for child in shown {
+            self.push_rows(child, depth + 1, options, changed, rows);
         }
     }
 }
@@ -659,5 +717,81 @@ mod tests {
         let root = dir.path().to_path_buf();
         tree.set_children(&root, read_directory(&root, &root).unwrap());
         assert_eq!(tree.rows().len(), 3);
+    }
+
+    #[test]
+    fn view_options_sort_and_filter_the_rows() {
+        let dir = project(&[
+            ".github/ci.yml",
+            ".gitignore",
+            "build/out.o",
+            "main.odin",
+            "src/app.odin",
+            "zeta.txt",
+        ]);
+        fs::write(dir.path().join(".gitignore"), "build/\n").unwrap();
+        let root = dir.path().to_path_buf();
+        let mut tree = FileTree::new(root.clone());
+        let entries = read_directory(&root, &root).unwrap();
+        tree.set_children(&root, entries);
+        let names = |options: ViewOptions, changed: &dyn Fn(&Path) -> bool| -> Vec<String> {
+            tree.rows_with(&options, changed)
+                .iter()
+                .skip(1)
+                .map(|r| r.entry.name.clone())
+                .collect()
+        };
+        let all = |_: &Path| true;
+        let default = ViewOptions::default();
+        assert_eq!(
+            names(default, &all),
+            [
+                ".github",
+                "build",
+                "src",
+                ".gitignore",
+                "main.odin",
+                "zeta.txt"
+            ]
+        );
+        let mixed = ViewOptions {
+            folders_on_top: false,
+            ..default
+        };
+        assert_eq!(
+            names(mixed, &all),
+            [
+                ".github",
+                ".gitignore",
+                "build",
+                "main.odin",
+                "src",
+                "zeta.txt"
+            ]
+        );
+        let no_hidden = ViewOptions {
+            show_hidden: false,
+            ..default
+        };
+        assert_eq!(
+            names(no_hidden, &all),
+            ["build", "src", "main.odin", "zeta.txt"]
+        );
+        let no_ignored = ViewOptions {
+            show_ignored: false,
+            ..default
+        };
+        assert_eq!(
+            names(no_ignored, &all),
+            [".github", "src", ".gitignore", "main.odin", "zeta.txt"]
+        );
+        let only_changed = ViewOptions {
+            only_changed: true,
+            ..default
+        };
+        let src = root.join("src");
+        let main = root.join("main.odin");
+        let changed = move |p: &Path| p == src || p == main;
+        assert_eq!(names(only_changed, &changed), ["src", "main.odin"]);
     }
 }

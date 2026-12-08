@@ -148,7 +148,7 @@ pub fn resolve_tool(name: &str, spec: &ToolSpec, cx: &ResolveContext) -> Resolut
     for (source, path) in candidates {
         // Scripts like js-debug's entry point are run by another program, so they needn't be
         // executable themselves.
-        let usable = if path.extension().is_some_and(|e| e == "js") {
+        let usable = if path.extension().is_some_and(|e| e == "js" || e == "dll") {
             path.is_file()
         } else {
             is_executable(&path)

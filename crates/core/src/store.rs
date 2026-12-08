@@ -1,8 +1,11 @@
+use crate::auto_save::{self, AUTO_SAVE_DELAY, DIAGNOSTICS_GRACE, Verdict};
 use crate::buffer::{BufferModel, read_text_file};
 use anyhow::{Result, anyhow};
 use futures::FutureExt as _;
 use futures::future::Shared;
-use gpui::{AppContext as _, Context, Entity, Task, WeakEntity};
+use gpui::{
+    AppContext as _, Context, Entity, EntityId, Subscription, Task, TaskExt as _, WeakEntity,
+};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +23,14 @@ pub struct BufferStore {
     watcher: Option<gleipnir_index::DirWatcher>,
     _watch: Option<Task<()>>,
     _poll: Option<Task<()>>,
+    /// Each open buffer's auto-save: watching it change, and which wait for a pause is current.
+    auto_save: HashMap<EntityId, AutoSave>,
+}
+
+struct AutoSave {
+    /// Bumped by every change, so only the wait after the latest one saves.
+    generation: u64,
+    _subscriptions: [Subscription; 2],
 }
 
 impl BufferStore {
@@ -44,6 +55,7 @@ impl BufferStore {
             watcher: None,
             _watch: None,
             _poll: None,
+            auto_save: HashMap::new(),
         }
     }
 
@@ -129,6 +141,7 @@ impl BufferStore {
                 let buffer = cx
                     .new(|cx| BufferModel::with_mtime(&text, Some(path.clone()), Some(mtime), cx));
                 this.watch_folder_of(&path);
+                this.watch_for_auto_save(&buffer, cx);
                 this.buffers.insert(path, buffer.downgrade());
                 Ok(buffer)
             })
@@ -192,6 +205,88 @@ impl BufferStore {
                 }
             }
         }));
+    }
+}
+
+impl BufferStore {
+    /// Saves a buffer once it has gone `AUTO_SAVE_DELAY` without a change, if auto-save is on.
+    pub fn watch_for_auto_save(&mut self, buffer: &Entity<BufferModel>, cx: &mut Context<Self>) {
+        let id = buffer.entity_id();
+        let changed = cx.observe(buffer, |this, buffer, cx| {
+            this.schedule_auto_save(&buffer, cx)
+        });
+        let released = cx.observe_release(buffer, move |this, _, _| {
+            this.auto_save.remove(&id);
+        });
+        self.auto_save.insert(
+            id,
+            AutoSave {
+                generation: 0,
+                _subscriptions: [changed, released],
+            },
+        );
+    }
+
+    fn schedule_auto_save(&mut self, buffer: &Entity<BufferModel>, cx: &mut Context<Self>) {
+        let Some(state) = self.auto_save.get_mut(&buffer.entity_id()) else {
+            return;
+        };
+        // Any change, including fresh diagnostics or a finished parse, starts the wait again.
+        state.generation += 1;
+        let generation = state.generation;
+        if !buffer.read(cx).buffer().is_dirty() {
+            return;
+        }
+        self.auto_save_after(buffer, generation, AUTO_SAVE_DELAY, false, cx);
+    }
+
+    fn auto_save_after(
+        &mut self,
+        buffer: &Entity<BufferModel>,
+        generation: u64,
+        delay: Duration,
+        waited: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = buffer.downgrade();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| {
+                let Some(buffer) = weak.upgrade() else {
+                    return;
+                };
+                let current = this
+                    .auto_save
+                    .get(&buffer.entity_id())
+                    .is_some_and(|s| s.generation == generation);
+                if !current {
+                    return;
+                }
+                match auto_save::verdict(buffer.read(cx), waited, cx) {
+                    Verdict::Save => buffer
+                        .update(cx, |buffer, cx| buffer.save(cx))
+                        .detach_and_log_err(cx),
+                    Verdict::WaitForDiagnostics => {
+                        this.auto_save_after(&buffer, generation, DIAGNOSTICS_GRACE, true, cx)
+                    }
+                    Verdict::Skip => {}
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Saves every changed buffer auto-save may save, as when Gleipnir loses focus. Only the
+    /// check for errors applies, not the pause: what the language server last said stands.
+    pub fn auto_save_all(&mut self, cx: &mut Context<Self>) {
+        for buffer in self.open_buffers() {
+            if auto_save::verdict(buffer.read(cx), true, cx) == Verdict::Save {
+                buffer
+                    .update(cx, |buffer, cx| buffer.save(cx))
+                    .detach_and_log_err(cx);
+            }
+        }
     }
 }
 
@@ -801,5 +896,175 @@ mod tests {
             buffer.read_with(cx, |b, _| (b.language(), b.edit_config().hard_tabs));
         assert_eq!(language, Some(gleipnir_syntax::Language::Go));
         assert!(hard_tabs);
+    }
+
+    fn set_auto_save(on: bool, only_without_errors: bool, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let mut settings = gleipnir_packages::settings::Settings::default();
+            settings.editor.auto_save = on;
+            settings.editor.auto_save_only_without_errors = only_without_errors;
+            cx.set_global(crate::settings::AppSettings {
+                settings,
+                problem: None,
+            });
+        });
+    }
+
+    /// Lets time pass for auto-save's waits, which run on the test clock.
+    fn pass(time: Duration, cx: &mut TestAppContext) {
+        settle(cx);
+        cx.executor().advance_clock(time);
+        settle(cx);
+    }
+
+    fn error_at_start(buffer: &Entity<BufferModel>, cx: &mut TestAppContext) {
+        buffer.update(cx, |buffer, cx| {
+            buffer.set_diagnostics(
+                vec![crate::Diagnostic {
+                    range: 0..2,
+                    severity: crate::Severity::Error,
+                    message: "bad".into(),
+                    source: None,
+                }],
+                cx,
+            )
+        });
+    }
+
+    struct Opened {
+        _dir: tempfile::TempDir,
+        _store: Entity<BufferStore>,
+        path: PathBuf,
+        buffer: Entity<BufferModel>,
+    }
+
+    async fn opened(text: &str, cx: &mut TestAppContext) -> Opened {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.rs");
+        fs::write(&path, text).unwrap();
+        let store = cx.new(|_| BufferStore::new());
+        let buffer = open(&store, &path, cx).await.unwrap();
+        settle(cx);
+        Opened {
+            _dir: dir,
+            _store: store,
+            path,
+            buffer,
+        }
+    }
+
+    #[gpui::test]
+    async fn a_changed_file_saves_itself_once_typing_pauses(cx: &mut TestAppContext) {
+        set_auto_save(true, false, cx);
+        let Opened {
+            _dir,
+            _store,
+            path,
+            buffer,
+        } = opened("fn a() {}\n", cx).await;
+
+        insert(&buffer, "// one\n", cx);
+        pass(Duration::from_millis(700), cx);
+        insert(&buffer, "// two\n", cx);
+        pass(Duration::from_millis(700), cx);
+        // Typing again started the wait over.
+        assert!(is_dirty(&buffer, cx));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fn a() {}\n");
+
+        pass(Duration::from_millis(400), cx);
+        assert!(!is_dirty(&buffer, cx));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "fn a() {}\n// one\n// two\n"
+        );
+    }
+
+    #[gpui::test]
+    async fn with_auto_save_off_nothing_saves_by_itself(cx: &mut TestAppContext) {
+        set_auto_save(false, false, cx);
+        let Opened {
+            _dir,
+            _store,
+            path,
+            buffer,
+        } = opened("fn a() {}\n", cx).await;
+        insert(&buffer, "// one\n", cx);
+        pass(Duration::from_secs(10), cx);
+        assert!(is_dirty(&buffer, cx));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fn a() {}\n");
+    }
+
+    #[gpui::test]
+    async fn only_without_errors_waits_for_the_syntax_and_the_server(cx: &mut TestAppContext) {
+        set_auto_save(true, true, cx);
+        let Opened {
+            _dir,
+            _store,
+            path,
+            buffer,
+        } = opened("fn a() {}\n", cx).await;
+
+        // A syntax error holds it back.
+        insert(&buffer, "fn b( {\n", cx);
+        pass(Duration::from_secs(5), cx);
+        assert!(is_dirty(&buffer, cx));
+
+        // Fixed, but the language server reports an error in the text as it is.
+        buffer.update(cx, |buffer, cx| {
+            let len = buffer.buffer().len();
+            // Replaces the broken line.
+            let mut selections = SelectionSet::single(gleipnir_text::Selection::new(len - 8, len));
+            buffer.edit(&mut selections, view_id(1), cx, |edit: &mut EditContext| {
+                ((), edit.insert("fn b() {}\n", UndoGrouping::Distinct))
+            });
+        });
+        settle(cx);
+        error_at_start(&buffer, cx);
+        pass(Duration::from_secs(5), cx);
+        assert!(is_dirty(&buffer, cx));
+
+        // The server says it's fine now.
+        buffer.update(cx, |buffer, cx| buffer.set_diagnostics(Vec::new(), cx));
+        pass(Duration::from_millis(1100), cx);
+        assert!(!is_dirty(&buffer, cx));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fn a() {}\nfn b() {}\n");
+    }
+
+    #[gpui::test]
+    async fn a_server_that_says_nothing_new_is_waited_for_then_the_syntax_decides(
+        cx: &mut TestAppContext,
+    ) {
+        // Like ols, which reports only on save: its old errors don't hold a fixed file back.
+        set_auto_save(true, true, cx);
+        let Opened {
+            _dir,
+            _store,
+            buffer,
+            ..
+        } = opened("fn a() {}\n", cx).await;
+        error_at_start(&buffer, cx);
+        insert(&buffer, "fn b() {}\n", cx);
+        pass(Duration::from_millis(1100), cx);
+        assert!(is_dirty(&buffer, cx), "waits for fresh diagnostics first");
+        pass(Duration::from_millis(2100), cx);
+        assert!(!is_dirty(&buffer, cx));
+    }
+
+    #[gpui::test]
+    async fn losing_focus_saves_every_changed_file_at_once(cx: &mut TestAppContext) {
+        set_auto_save(true, false, cx);
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.rs"), dir.path().join("b.rs"));
+        fs::write(&a, "a\n").unwrap();
+        fs::write(&b, "b\n").unwrap();
+        let store = cx.new(|_| BufferStore::new());
+        let first = open(&store, &a, cx).await.unwrap();
+        let second = open(&store, &b, cx).await.unwrap();
+        insert(&first, "1\n", cx);
+        insert(&second, "2\n", cx);
+        store.update(cx, |store, cx| store.auto_save_all(cx));
+        settle(cx);
+        assert_eq!(fs::read_to_string(&a).unwrap(), "a\n1\n");
+        assert_eq!(fs::read_to_string(&b).unwrap(), "b\n2\n");
     }
 }

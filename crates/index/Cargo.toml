@@ -8,6 +8,8 @@ license.workspace = true
 name = "gleipnir_index"
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
 anyhow.workspace = true
 futures.workspace = true
 gleipnir-syntax.workspace = true

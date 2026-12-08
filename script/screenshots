@@ -1,0 +1,104 @@
+#!/bin/sh
+# Takes the website's and README's screenshots from the real app, driving it through scenes in
+# site/scenes, against demo projects in Rust, Odin and TypeScript made in target/showcase.
+#
+#   script/screenshots            every scene
+#   script/screenshots rust       one scene
+#
+# Linux under Hyprland only, with grim: each window goes fullscreen on a virtual monitor of its own,
+# 1440x900 at 2x, so it neither covers your desktop nor picks up anything else. A scene asks for a
+# picture with `dump {shots}/<name>.json`, and then waits while it's taken as <name>.png.
+# Needs cargo, odin, node and npm on the PATH, and the debuggers and language servers Gleipnir
+# uses, which it installs into the managed tools folder as needed (GLEIPNIR_TOOLS for another).
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+shots=$root/site/images
+demo=$root/target/showcase
+work=$demo/.run
+output=GLEIPNIR-SHOTS
+
+command -v grim > /dev/null || { echo "needs grim"; exit 1; }
+command -v hyprctl > /dev/null || { echo "needs Hyprland"; exit 1; }
+
+[ "${SKIP_BUILD:-}" = 1 ] || cargo build -p gleipnir --release
+mkdir -p "$shots"
+
+# The demo projects, made afresh each time so every run starts from the same history.
+make_projects() {
+    rm -rf "$demo/inventory" "$demo/particles" "$demo/cart"
+    mkdir -p "$demo"
+    "$root/site/demo/make" "$demo"
+}
+
+hyprctl output create headless "$output" > /dev/null
+trap 'hyprctl output remove "$output" > /dev/null 2>&1 || true' EXIT INT TERM
+hyprctl eval "hl.monitor({ output = '$output', mode = '2880x1800@60', position = '20000x0', scale = 2 })" > /dev/null
+# The workspace the virtual monitor came with, where the windows go.
+workspace=$(hyprctl monitors -j | python3 -c "import json,sys
+for m in json.load(sys.stdin):
+    if m['name'] == '$output': print(m['activeWorkspace']['id'])")
+
+# Runs one scene: the app on `project`, or with none, its script given its folders.
+run_scene() {
+    name=$1
+    project=$2
+    script=$work/$name.script
+    sed -e "s|{dir}|$project|g" -e "s|{shots}|$work/marks|g" -e "s|{config}|$work/config|g" \
+        "$root/site/scenes/$name.script" > "$script"
+    echo "== $name"
+    # With no project it welcomes with the projects opened before, rather than the last one.
+    [ -n "$project" ] || rm -f "$work/state/last-project"
+    GLEIPNIR_AUTO_INSTALL=1 GLEIPNIR_SCRIPT="$script" GLEIPNIR_STATE_DIR="$work/state" \
+        GLEIPNIR_CONFIG_DIR="$work/config" "$root/target/release/gleipnir" $project \
+        > "$work/$name.log" 2>&1 &
+    pid=$!
+    # Off to the virtual monitor, fullscreen, as soon as the window shows.
+    address=""
+    for _ in $(seq 200); do
+        address=$(hyprctl clients -j | python3 -c "import json,sys
+for c in json.load(sys.stdin):
+    if c['pid'] == $pid: print(c['address'])")
+        [ -n "$address" ] && break
+        sleep 0.05
+    done
+    if [ -n "$address" ]; then
+        hyprctl eval "hl.dispatch(hl.dsp.window.move({ workspace = $workspace, follow = false, window = 'address:$address' }))" > /dev/null
+        hyprctl eval "hl.dispatch(hl.dsp.window.fullscreen({ mode = 'fullscreen', window = 'address:$address' }))" > /dev/null
+    fi
+    # Each mark the scene leaves is a picture to take.
+    while kill -0 "$pid" 2> /dev/null; do
+        for mark in "$work"/marks/*.json; do
+            [ -e "$mark" ] || continue
+            shot=$(basename "$mark" .json)
+            sleep 0.4
+            grim -o "$output" "$shots/$shot.png"
+            mv "$mark" "$work/marks/$shot.done"
+            echo "   $shot.png"
+        done
+        sleep 0.1
+    done
+    if wait "$pid"; then :; else
+        echo "   $name failed:"
+        tail -5 "$work/$name.log"
+        return 1
+    fi
+}
+
+scenes=${*:-rust odin typescript welcome}
+make_projects
+rm -rf "$work"
+mkdir -p "$work/marks" "$work/state" "$work/config"
+ln -s "${GLEIPNIR_TOOLS:-$HOME/.local/state/gleipnir/tools}" "$work/state/tools"
+failed=0
+for scene in $scenes; do
+    case $scene in
+        rust*) project=$demo/inventory ;;
+        odin*) project=$demo/particles ;;
+        typescript*) project=$demo/cart ;;
+        *) project="" ;;
+    esac
+    run_scene "$scene" "$project" || failed=1
+done
+[ "$failed" = 0 ] && echo "pictures in site/images"
+exit "$failed"

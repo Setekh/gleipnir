@@ -52,6 +52,70 @@ pub fn meta_of(path: &Path) -> Option<PathBuf> {
     meta.is_file().then_some(meta)
 }
 
+/// Whether the project has the solution Unity writes for code editors, which C#'s language server
+/// needs to see more than the open file.
+pub fn has_solution(root: &Path) -> bool {
+    std::fs::read_dir(root).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|e| e == "sln" || e == "slnx")
+        })
+    })
+}
+
+/// The Unity version a project was last opened with, as `ProjectVersion.txt` says.
+pub fn editor_version(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("ProjectSettings/ProjectVersion.txt")).ok()?;
+    text.lines()
+        .find_map(|line| line.strip_prefix("m_EditorVersion:"))
+        .map(|version| version.trim().to_string())
+        .filter(|version| !version.is_empty())
+}
+
+/// The Unity editor for a version, where Unity Hub installs editors: its default folder, or the
+/// one chosen in its settings.
+pub fn find_editor(version: &str, home: &Path) -> Option<PathBuf> {
+    let (hub_config, default_dir, inside) = if cfg!(target_os = "macos") {
+        (
+            home.join("Library/Application Support/UnityHub/secondaryInstallPath.json"),
+            PathBuf::from("/Applications/Unity/Hub/Editor"),
+            "Unity.app/Contents/MacOS/Unity",
+        )
+    } else {
+        (
+            home.join(".config/UnityHub/secondaryInstallPath.json"),
+            home.join("Unity/Hub/Editor"),
+            "Editor/Unity",
+        )
+    };
+    // The Hub keeps its chosen folder as a JSON string, empty when it's the default.
+    let chosen = std::fs::read_to_string(hub_config)
+        .ok()
+        .and_then(|text| serde_json::from_str::<String>(&text).ok())
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from);
+    chosen
+        .into_iter()
+        .chain([default_dir])
+        .map(|dir| dir.join(version).join(inside))
+        .find(|editor| editor.is_file())
+}
+
+/// The static method Unity can run in batch mode to write the solution, from whichever package in
+/// the project provides one: Gleipnir's, or else Rider's.
+pub fn solution_writer(root: &Path) -> Option<&'static str> {
+    let manifest = std::fs::read_to_string(root.join("Packages/manifest.json")).ok()?;
+    if manifest.contains("\"com.primordial.gleipnir\"") {
+        Some("Gleipnir.Editor.GleipnirCodeEditor.SyncSolution")
+    } else if manifest.contains("\"com.unity.ide.rider\"") {
+        Some("Packages.Rider.Editor.RiderScriptEditor.SyncSolution")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +159,45 @@ mod tests {
         );
         assert_eq!(meta_of(&script.with_file_name("Player.cs.meta")), None);
         assert_eq!(meta_of(&script.with_file_name("Missing.cs")), None);
+    }
+
+    #[test]
+    fn the_editor_and_the_solution_writer_come_from_the_project() {
+        let dir = unity_project();
+        let root = dir.path();
+        assert_eq!(editor_version(root).as_deref(), Some("6000.0.30f1"));
+        assert!(!has_solution(root));
+        fs::write(root.join("Game.sln"), "").unwrap();
+        assert!(has_solution(root));
+
+        fs::create_dir_all(root.join("Packages")).unwrap();
+        let manifest = |deps: &str| {
+            fs::write(
+                root.join("Packages/manifest.json"),
+                format!("{{ \"dependencies\": {{ {deps} }} }}"),
+            )
+            .unwrap()
+        };
+        manifest(r#""com.unity.ide.visualstudio": "2.0.26""#);
+        assert_eq!(solution_writer(root), None);
+        manifest(r#""com.unity.ide.rider": "3.0.38""#);
+        assert!(solution_writer(root).unwrap().starts_with("Packages.Rider"));
+        manifest(r#""com.unity.ide.rider": "3.0.38", "com.primordial.gleipnir": "file:../g""#);
+        assert!(solution_writer(root).unwrap().starts_with("Gleipnir."));
+
+        let home = tempfile::tempdir().unwrap();
+        let installed = if cfg!(target_os = "macos") {
+            None
+        } else {
+            let editor = home
+                .path()
+                .join("Unity/Hub/Editor/6000.0.30f1/Editor/Unity");
+            fs::create_dir_all(editor.parent().unwrap()).unwrap();
+            fs::write(&editor, "").unwrap();
+            Some(editor)
+        };
+        assert_eq!(find_editor("6000.0.30f1", home.path()), installed);
+        assert_eq!(find_editor("2022.3.1f1", home.path()), None);
     }
 
     #[test]

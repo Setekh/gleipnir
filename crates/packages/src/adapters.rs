@@ -30,6 +30,8 @@ pub enum RunTargetKind {
     File,
     /// A package's tests, or one test.
     Test,
+    /// Something already running, which can only be debugged, by attaching: Unity's editor.
+    Attach,
 }
 
 /// Something the project can run, and debug.
@@ -123,6 +125,8 @@ pub fn adapter_for(package_id: &str) -> Option<&'static dyn LanguageAdapter> {
         "go" => Some(&GoAdapter),
         "odin" => Some(&OdinAdapter),
         "typescript" => Some(&TypeScriptAdapter),
+        "csharp" => Some(&CSharpAdapter),
+        "unity" => Some(&UnityAdapter),
         _ => None,
     }
 }
@@ -136,6 +140,9 @@ const SKIPPED: &[&str] = &[
     "dist",
     "build",
     ".zig-cache",
+    // .NET's build output.
+    "bin",
+    "obj",
 ];
 
 /// Folders under `root`, breadth first, up to a depth, skipping dependency and build output.
@@ -1037,6 +1044,185 @@ impl LanguageAdapter for TypeScriptAdapter {
     }
 }
 
+/// Whether a folder is a Unity project, whose C# Unity builds and runs, not `dotnet`.
+fn is_unity_project(root: &Path) -> bool {
+    root.join("ProjectSettings/ProjectVersion.txt").is_file() && root.join("Assets").is_dir()
+}
+
+/// The text of an MSBuild property, as `<Name>value</Name>`, wherever it's set first.
+fn msbuild_property(project: &str, name: &str) -> Option<String> {
+    let open = format!("<{name}>");
+    let start = project.find(&open)? + open.len();
+    let end = project[start..].find("</")? + start;
+    Some(project[start..end].trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Where a .NET project's Debug build puts its assembly: `bin/Debug/<framework>/<name>.dll`,
+/// with the first framework of several.
+fn dotnet_assembly(csproj: &Path, project: &str) -> Option<PathBuf> {
+    let framework = msbuild_property(project, "TargetFramework").or_else(|| {
+        msbuild_property(project, "TargetFrameworks")
+            .and_then(|all| all.split(';').next().map(str::trim).map(String::from))
+    })?;
+    let name = msbuild_property(project, "AssemblyName")
+        .or_else(|| Some(csproj.file_stem()?.to_string_lossy().into_owned()))?;
+    Some(
+        csproj
+            .parent()?
+            .join("bin/Debug")
+            .join(framework)
+            .join(format!("{name}.dll")),
+    )
+}
+
+/// .NET projects with `dotnet`, debugged with netcoredbg: each program, and each test project's
+/// tests, as a whole.
+pub struct CSharpAdapter;
+
+impl LanguageAdapter for CSharpAdapter {
+    fn package_id(&self) -> &'static str {
+        "csharp"
+    }
+
+    fn run_targets(&self, root: &Path) -> Vec<RunTarget> {
+        if is_unity_project(root) {
+            return Vec::new();
+        }
+        let mut targets = Vec::new();
+        for dir in folders(root, 4) {
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut projects: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "csproj"))
+                .collect();
+            projects.sort();
+            for csproj in projects {
+                let Ok(project) = fs::read_to_string(&csproj) else {
+                    continue;
+                };
+                let name = csproj
+                    .file_stem()
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let path = csproj.to_string_lossy().into_owned();
+                let build = Some(vec![
+                    "dotnet".to_string(),
+                    "build".to_string(),
+                    path.clone(),
+                    "--nologo".to_string(),
+                    "-v".to_string(),
+                    "q".to_string(),
+                ]);
+                let is_test = project.contains("Microsoft.NET.Test.Sdk")
+                    || msbuild_property(&project, "IsTestProject")
+                        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+                let output = msbuild_property(&project, "OutputType").unwrap_or_default();
+                if is_test {
+                    targets.push(RunTarget {
+                        package_id: "csharp".into(),
+                        name: format!("{name} tests"),
+                        kind: RunTargetKind::Test,
+                        build,
+                        run: ["dotnet", "test", &path, "--no-build", "--nologo"]
+                            .map(String::from)
+                            .to_vec(),
+                        program: dotnet_assembly(&csproj, &project),
+                        cwd: dir.clone(),
+                        source: None,
+                        args: Vec::new(),
+                    });
+                } else if output.eq_ignore_ascii_case("exe")
+                    || output.eq_ignore_ascii_case("winexe")
+                {
+                    let source = dir.join("Program.cs");
+                    targets.push(RunTarget {
+                        package_id: "csharp".into(),
+                        name,
+                        kind: RunTargetKind::Binary,
+                        build,
+                        run: ["dotnet", "run", "--project", &path, "--no-build"]
+                            .map(String::from)
+                            .to_vec(),
+                        program: dotnet_assembly(&csproj, &project),
+                        cwd: dir.clone(),
+                        source: source.is_file().then_some(source),
+                        args: Vec::new(),
+                    });
+                }
+            }
+        }
+        targets
+    }
+
+    fn debug_launch(&self, target: &RunTarget) -> Result<DebugLaunch> {
+        if target.kind == RunTargetKind::Test {
+            bail!("Debugging .NET tests isn't supported yet; run them instead")
+        }
+        let Some(program) = &target.program else {
+            bail!("{} has no assembly to debug", target.name)
+        };
+        Ok(DebugLaunch {
+            launch_arguments: json!({
+                "name": target.name,
+                "type": "coreclr",
+                "request": "launch",
+                "program": program,
+                "args": target.args,
+                "cwd": target.cwd,
+                "stopAtEntry": false,
+                "justMyCode": true,
+            }),
+        })
+    }
+}
+
+/// Unity's editor, debugged by attaching DotRush's Mono debugger to it. The debugger finds the
+/// editor from the project's `Library/EditorInstance.json`, which Unity writes while it has the
+/// project open.
+pub struct UnityAdapter;
+
+impl LanguageAdapter for UnityAdapter {
+    fn package_id(&self) -> &'static str {
+        "unity"
+    }
+
+    fn run_targets(&self, root: &Path) -> Vec<RunTarget> {
+        if !is_unity_project(root) {
+            return Vec::new();
+        }
+        vec![RunTarget {
+            package_id: "unity".into(),
+            name: "Unity Editor".into(),
+            kind: RunTargetKind::Attach,
+            build: None,
+            run: Vec::new(),
+            program: None,
+            cwd: root.to_path_buf(),
+            source: None,
+            args: Vec::new(),
+        }]
+    }
+
+    fn debug_launch(&self, target: &RunTarget) -> Result<DebugLaunch> {
+        if !target.cwd.join("Library/EditorInstance.json").is_file() {
+            bail!(
+                "Unity doesn't have this project open. Open it in Unity, with Debug mode on (the bug \
+                 icon at the bottom right of Unity's window), and try again"
+            )
+        }
+        Ok(DebugLaunch {
+            launch_arguments: json!({
+                "name": target.name,
+                "type": "unity",
+                "request": "attach",
+                "cwd": target.cwd,
+            }),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1185,6 +1371,88 @@ mod tests {
             .launch_arguments;
         assert_eq!(file["type"], "pwa-node");
         assert_eq!(file["sourceMaps"], true);
+    }
+
+    #[test]
+    fn dotnet_programs_and_test_projects_are_found_but_not_unitys() {
+        let dir = project(&[
+            (
+                "src/App/App.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <OutputType>Exe</OutputType>\n    <TargetFramework>net10.0</TargetFramework>\n    <AssemblyName>fishing-server</AssemblyName>\n  </PropertyGroup>\n</Project>\n",
+            ),
+            ("src/App/Program.cs", "System.Console.WriteLine(1);"),
+            (
+                "src/Lib/Lib.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup></Project>",
+            ),
+            (
+                "tests/App.Tests/App.Tests.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"17.0.0\" /></ItemGroup></Project>",
+            ),
+            // Build output isn't searched.
+            ("src/App/obj/Stray.csproj", "<OutputType>Exe</OutputType>"),
+        ]);
+        let targets = CSharpAdapter.run_targets(dir.path());
+        assert_eq!(names(&targets), ["App", "App.Tests tests"]);
+        let app = &targets[0];
+        assert_eq!(app.kind, RunTargetKind::Binary);
+        assert_eq!(
+            app.program.as_deref(),
+            Some(
+                dir.path()
+                    .join("src/App/bin/Debug/net10.0/fishing-server.dll")
+                    .as_path()
+            )
+        );
+        assert_eq!(
+            app.source.as_deref(),
+            Some(dir.path().join("src/App/Program.cs").as_path())
+        );
+        let launch = CSharpAdapter.debug_launch(app).unwrap().launch_arguments;
+        assert_eq!(launch["type"], "coreclr");
+        assert_eq!(launch["request"], "launch");
+        assert_eq!(targets[1].kind, RunTargetKind::Test);
+        assert!(CSharpAdapter.debug_launch(&targets[1]).is_err());
+
+        // A Unity project's C# is Unity's to build and run.
+        let unity = project(&[
+            (
+                "ProjectSettings/ProjectVersion.txt",
+                "m_EditorVersion: 6000.0.30f1\n",
+            ),
+            ("Assets/Player.cs", ""),
+            ("Assembly-CSharp.csproj", "<OutputType>Library</OutputType>"),
+        ]);
+        assert!(CSharpAdapter.run_targets(unity.path()).is_empty());
+    }
+
+    #[test]
+    fn a_unity_project_attaches_to_its_editor_once_unity_has_it_open() {
+        let dir = project(&[
+            (
+                "ProjectSettings/ProjectVersion.txt",
+                "m_EditorVersion: 6000.0.30f1\n",
+            ),
+            ("Assets/Player.cs", ""),
+        ]);
+        let targets = UnityAdapter.run_targets(dir.path());
+        assert_eq!(names(&targets), ["Unity Editor"]);
+        assert_eq!(targets[0].kind, RunTargetKind::Attach);
+        let closed = UnityAdapter.debug_launch(&targets[0]).unwrap_err();
+        assert!(format!("{closed}").contains("Unity doesn't have this project open"));
+        fs::create_dir_all(dir.path().join("Library")).unwrap();
+        fs::write(dir.path().join("Library/EditorInstance.json"), "{}").unwrap();
+        let launch = UnityAdapter
+            .debug_launch(&targets[0])
+            .unwrap()
+            .launch_arguments;
+        assert_eq!(launch["request"], "attach");
+        assert_eq!(launch["cwd"], json!(dir.path()));
+        assert!(
+            UnityAdapter
+                .run_targets(&dir.path().join("Assets"))
+                .is_empty()
+        );
     }
 
     #[test]

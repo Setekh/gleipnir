@@ -1,0 +1,40 @@
+# Unity's editor, debugged with DotRush's Mono debugger, which runs on .NET: it attaches to the
+# editor that has the project open. See docs/UNITY.md.
+[package]
+id = "unity"
+name = "Unity"
+version = "0.1.0"
+
+[debugger]
+tool = "monodbg"
+# A .NET program, so it's started with the project's .NET.
+runtime = "sdk"
+transport = "stdio"
+adapter_id = "unity"
+
+[tool.monodbg]
+binary = "monodbg.dll"
+
+[tool.monodbg.install]
+kind = "download"
+version = "2026.11"
+binary = "monodbg.dll"
+assets = [
+    { platform = "any", format = "zip", url = "https://github.com/JaneySprings/DotRush/releases/download/2026.11/DotRush.Bundle.DebuggerMono.zip", sha256 = "66675e46198705d0b6d25fdf938f33c9ebc472353b7bb9a085d1e044e1e84f71" },
+]
+
+[sdk]
+kind = "dotnet"
+name = ".NET SDK"
+binary = "dotnet"
+version_args = ["--version"]
+detect = [
+    "env:DOTNET_ROOT",
+    "path:dotnet",
+    "dir:~/.dotnet",
+    "dir:/usr/share/dotnet",
+    "dir:/usr/lib/dotnet",
+    "dir:/usr/local/share/dotnet",
+    "dir:/opt/homebrew/opt/dotnet/libexec",
+]
+env = { DOTNET_ROOT = "{sdk}", PATH = "{sdk}:{PATH}" }

@@ -2,25 +2,50 @@
 //! debug session, a line to evaluate expressions in.
 
 use gleipnir_core::{ConsoleKind, ConsoleLine, Debugger, Launch, LaunchId};
-use gleipnir_ui::Theme;
 use gleipnir_ui::links::{find_links, resolve};
 use gleipnir_ui::text_input::TextInput;
+use gleipnir_ui::{ContextMenu, MenuDismissed, Theme};
 use gpui::{
-    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    ScrollStrategy, Subscription, UniformListScrollHandle, Window, actions, div, prelude::*, px,
-    uniform_list,
+    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
+    ScrollStrategy, SharedString, Subscription, TextRun, UniformListScrollHandle, Window, actions,
+    anchored, canvas, deferred, div, prelude::*, px, uniform_list,
 };
+use std::cell::Cell;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-actions!(debug_console, [Submit]);
+actions!(debug_console, [Submit, CopySelection, SelectAll]);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", Submit, Some("DebugConsoleInput"))]);
+    // On the output, not its input line, which copies and selects its own text.
+    let output = Some("ConsoleOutput");
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-c", CopySelection, output),
+        KeyBinding::new("cmd-a", SelectAll, output),
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-c", CopySelection, output),
+        KeyBinding::new("ctrl-shift-c", CopySelection, output),
+        KeyBinding::new("ctrl-a", SelectAll, output),
+    ]);
 }
 
 const LINE_HEIGHT: f32 = 18.;
+const FONT_SIZE: f32 = 12.5;
+/// Space before each line's text.
+const LINE_PADDING: f32 = 10.;
+
+/// A place in the output: a line, and a byte in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ConsolePoint {
+    pub line: usize,
+    pub column: usize,
+}
 
 /// A place in a file mentioned in the output was clicked: the file, and a line and column from 0.
 pub struct OpenLocation(pub PathBuf, pub usize, pub usize);
@@ -41,6 +66,14 @@ pub struct ConsoleView {
     input: Option<Entity<TextInput>>,
     evaluates: bool,
     focus_handle: FocusHandle,
+    /// Text selected with the mouse, as where it started and where it's got to.
+    selection: Option<(ConsolePoint, ConsolePoint)>,
+    /// Whether the mouse is down extending the selection.
+    selecting: bool,
+    /// Where the lines were last drawn, to turn the mouse's place into a column.
+    list_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    font_family: SharedString,
+    menu: Option<(Entity<ContextMenu>, Point<Pixels>, Subscription)>,
     _subscription: Subscription,
 }
 
@@ -66,8 +99,194 @@ impl ConsoleView {
             })),
             evaluates,
             focus_handle: cx.focus_handle(),
+            selection: None,
+            selecting: false,
+            list_bounds: Rc::default(),
+            font_family: SharedString::default(),
+            menu: None,
             _subscription: subscription,
         }
+    }
+
+    /// What has focus while the output, rather than the input line, is being used.
+    pub fn output_focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
+    /// The text of one line shown.
+    fn line_text(&mut self, line: usize, cx: &App) -> Option<String> {
+        if let Some(lines) = self.test_output(cx) {
+            return lines.get(line).map(|l| l.text.clone());
+        }
+        let launch = self.debugger.read(cx).launch(self.launch?)?;
+        launch.console.get(line).map(|l| l.text.clone())
+    }
+
+    /// The byte in a line under an x position in the window, by shaping the line as it's drawn.
+    fn column_at(&mut self, line: usize, x: Pixels, window: &Window, cx: &App) -> usize {
+        let Some(text) = self.line_text(line, cx) else {
+            return 0;
+        };
+        let left = self.list_bounds.get().map_or(px(0.), |b| b.left()) + px(LINE_PADDING);
+        let font = gpui::Font {
+            family: self.font_family.clone(),
+            ..gpui::font(self.font_family.clone())
+        };
+        let run = TextRun {
+            len: text.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let shaped =
+            window
+                .text_system()
+                .shape_line(SharedString::from(text), px(FONT_SIZE), &[run], None);
+        gleipnir_ui::closest_index(&shaped, (x - left).max(px(0.)))
+    }
+
+    /// Selects from one place to another, as dragging does.
+    pub fn select(&mut self, from: ConsolePoint, to: ConsolePoint, cx: &mut Context<Self>) {
+        self.selection = Some((from, to));
+        cx.notify();
+    }
+
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        let count = self.line_count(cx);
+        if count == 0 {
+            return;
+        }
+        let end = self.line_text(count - 1, cx).map_or(0, |t| t.len());
+        self.select(
+            ConsolePoint { line: 0, column: 0 },
+            ConsolePoint {
+                line: count - 1,
+                column: end,
+            },
+            cx,
+        );
+    }
+
+    /// The selected text, lines joined by newlines.
+    pub fn selected_text(&mut self, cx: &App) -> Option<String> {
+        let (a, b) = self.selection?;
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        if start == end {
+            return None;
+        }
+        let mut parts = Vec::new();
+        for line in start.line..=end.line {
+            let text = self.line_text(line, cx).unwrap_or_default();
+            let from = if line == start.line { start.column } else { 0 };
+            let to = if line == end.line {
+                end.column
+            } else {
+                text.len()
+            };
+            parts.push(
+                text.get(from.min(to)..to.min(text.len()))
+                    .unwrap_or("")
+                    .to_string(),
+            );
+        }
+        Some(parts.join("\n"))
+    }
+
+    pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.selected_text(cx) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Everything shown, for Copy All.
+    pub fn copy_all(&mut self, cx: &mut Context<Self>) {
+        let count = self.line_count(cx);
+        let text: Vec<String> = (0..count)
+            .map(|line| self.line_text(line, cx).unwrap_or_default())
+            .collect();
+        cx.write_to_clipboard(ClipboardItem::new_string(text.join("\n")));
+    }
+
+    /// The part of a line that's selected, as bytes.
+    fn selected_in(&self, line: usize, len: usize) -> Option<Range<usize>> {
+        let (a, b) = self.selection?;
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        if start == end || line < start.line || line > end.line {
+            return None;
+        }
+        let from = if line == start.line { start.column } else { 0 };
+        let to = if line == end.line { end.column } else { len };
+        Some(from.min(len)..to.min(len))
+    }
+
+    fn mouse_down(
+        &mut self,
+        line: usize,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Copying goes to the output, not the input line below it.
+        window.focus(&self.focus_handle, cx);
+        let column = self.column_at(line, event.position.x, window, cx);
+        let point = ConsolePoint { line, column };
+        self.selection = match (event.modifiers.shift, self.selection) {
+            (true, Some((anchor, _))) => Some((anchor, point)),
+            _ => Some((point, point)),
+        };
+        self.selecting = true;
+        cx.notify();
+    }
+
+    fn mouse_moved(
+        &mut self,
+        line: usize,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selecting || !event.dragging() {
+            return;
+        }
+        let column = self.column_at(line, event.position.x, window, cx);
+        if let Some((anchor, _)) = self.selection {
+            self.selection = Some((anchor, ConsolePoint { line, column }));
+            cx.notify();
+        }
+    }
+
+    fn deploy_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let console = cx.weak_entity();
+        let has_selection = self.selected_text(cx).is_some();
+        let menu = cx.new(|cx| {
+            let copy_all = console.clone();
+            let mut menu = ContextMenu::new(cx);
+            if has_selection {
+                let console = console.clone();
+                menu = menu.item("Copy", None, move |_, cx| {
+                    console.update(cx, |c, cx| c.copy_selection(cx)).ok();
+                });
+            }
+            menu.item("Copy All", None, move |_, cx| {
+                copy_all.update(cx, |c, cx| c.copy_all(cx)).ok();
+            })
+        });
+        window.focus(&menu.read(cx).focus_handle(cx), cx);
+        let subscription =
+            cx.subscribe_in(&menu, window, |this, _, _: &MenuDismissed, window, cx| {
+                this.menu = None;
+                window.focus(&this.focus_handle, cx);
+                cx.notify();
+            });
+        self.menu = Some((menu, position, subscription));
+        cx.notify();
     }
 
     pub fn show(&mut self, launch: Option<LaunchId>, cx: &mut Context<Self>) {
@@ -75,6 +294,7 @@ impl ConsoleView {
             self.launch = launch;
             self.test = None;
             self.shown = 0;
+            self.selection = None;
             cx.notify();
         }
     }
@@ -84,6 +304,7 @@ impl ConsoleView {
         if self.test != test {
             self.test = test;
             self.shown = 0;
+            self.selection = None;
             cx.notify();
         }
     }
@@ -233,6 +454,7 @@ impl Render for ConsoleView {
         self.shown = count;
         let lines = cx.processor(|this, range: Range<usize>, _, cx| {
             let theme = cx.global::<Theme>().clone();
+            let first = range.start;
             let shown: Vec<ConsoleLine> = match this.test_output(cx) {
                 Some(lines) => range.filter_map(|i| lines.get(i).cloned()).collect(),
                 None => {
@@ -248,7 +470,8 @@ impl Render for ConsoleView {
             shown
                 .into_iter()
                 .enumerate()
-                .map(|(row, line)| {
+                .map(|(offset, line)| {
+                    let row = first + offset;
                     let color = match line.kind {
                         ConsoleKind::Stdout => theme.text,
                         ConsoleKind::Stderr | ConsoleKind::Error => theme.error,
@@ -259,11 +482,45 @@ impl Render for ConsoleView {
                     let mut row_div = div()
                         .id(("console-line", row))
                         .h(px(LINE_HEIGHT))
-                        .px(px(10.))
+                        .px(px(LINE_PADDING))
                         .flex()
                         .flex_row()
                         .whitespace_nowrap()
-                        .text_color(color);
+                        .cursor_text()
+                        .text_color(color)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                this.mouse_down(row, event, window, cx)
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(
+                            move |this, event: &MouseMoveEvent, window, cx| {
+                                this.mouse_moved(row, event, window, cx)
+                            },
+                        ));
+                    // A selected line is drawn as plain text around its selection.
+                    if let Some(selected) = this.selected_in(row, line.text.len()) {
+                        let text = &line.text;
+                        let at = |i: usize| {
+                            let mut i = i.min(text.len());
+                            while !text.is_char_boundary(i) {
+                                i -= 1;
+                            }
+                            i
+                        };
+                        let (from, to) = (at(selected.start), at(selected.end));
+                        if from > 0 {
+                            row_div = row_div.child(text[..from].to_string());
+                        }
+                        let chosen = if from < to { &text[from..to] } else { " " };
+                        row_div = row_div
+                            .child(div().bg(theme.editor_selection).child(chosen.to_string()));
+                        if to < text.len() {
+                            row_div = row_div.child(text[to..].to_string());
+                        }
+                        return row_div;
+                    }
                     if line.text.is_empty() {
                         return row_div.child(" ");
                     }
@@ -294,19 +551,58 @@ impl Render for ConsoleView {
                 .collect::<Vec<_>>()
         });
         let font = gleipnir_editor::editor_font_family(window, cx);
+        self.font_family = font.clone().into();
+        let list_bounds = self.list_bounds.clone();
+        let menu = self.menu.as_ref().map(|(menu, position, _)| {
+            deferred(
+                anchored()
+                    .position(*position)
+                    .snap_to_window()
+                    .child(menu.clone()),
+            )
+            .with_priority(2)
+        });
         div()
-            .track_focus(&self.focus_handle)
             .size_full()
             .flex()
             .flex_col()
             .font_family(font)
-            .text_size(px(12.5))
+            .text_size(px(FONT_SIZE))
             .child(
-                uniform_list("console", count, lines)
-                    .track_scroll(&self.scroll)
+                div()
+                    .key_context("ConsoleOutput")
+                    .track_focus(&self.focus_handle)
+                    .debug_selector(|| "console-output".into())
                     .flex_1()
-                    .py(px(4.)),
+                    .min_h_0()
+                    .relative()
+                    .on_action(
+                        cx.listener(|this, _: &CopySelection, _, cx| this.copy_selection(cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.select_all(cx)))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| this.selecting = false),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            this.deploy_menu(event.position, window, cx)
+                        }),
+                    )
+                    .child(
+                        canvas(move |b, _, _| list_bounds.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .child(
+                        uniform_list("console", count, lines)
+                            .track_scroll(&self.scroll)
+                            .size_full()
+                            .py(px(4.)),
+                    ),
             )
+            .children(menu)
             .when_some(self.input.clone(), |d, input| {
                 d.child(
                     div()

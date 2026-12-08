@@ -68,7 +68,7 @@ impl Panel for TestPanel {
         self.position
     }
     /// Stands in for one whose contents don't come back, like the Agents window.
-    fn reopens(&self) -> bool {
+    fn reopens(&self, _: &gpui::App) -> bool {
         self.id != "right"
     }
 }
@@ -796,6 +796,106 @@ fn the_title_bar_shows_the_project_and_branch_and_offers_recent_projects(cx: &mu
     assert!(cx.update(|_, cx| workspace.read(cx).open_menu().is_none()));
 }
 
+#[gpui::test]
+fn projects_can_be_renamed_and_taken_off_the_list(cx: &mut TestAppContext) {
+    let earlier = tempfile::tempdir().unwrap();
+    let earlier_root = std::fs::canonicalize(earlier.path())
+        .unwrap()
+        .join("BottleCap");
+    std::fs::create_dir_all(&earlier_root).unwrap();
+    let current = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(current.path()).unwrap();
+    workspace_for(Some(&earlier_root), cx);
+    let (workspace, cx) = workspace_for(Some(&root), cx);
+    cx.run_until_parked();
+
+    // From the project menu, which lists it among the ones opened before.
+    let project = cx.debug_bounds("title-project").expect("the project");
+    cx.simulate_click(project.center(), Modifiers::none());
+    let menu = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .open_menu()
+            .map(|m| m.read(cx).labels())
+            .unwrap()
+    });
+    let item = menu
+        .iter()
+        .position(|l| l == "Manage Projects…")
+        .expect("the item");
+    let bounds = cx
+        .debug_bounds(Box::leak(format!("menu-item-{item}").into_boxed_str()))
+        .unwrap();
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+    let dialog = cx
+        .update(|_, cx| workspace.read(cx).active_modal::<ProjectsView>())
+        .expect("the projects dialog");
+    let projects = cx.update(|_, cx| dialog.read(cx).projects().to_vec());
+    // The window's own project comes first.
+    assert_eq!(projects[0], root);
+    let index = projects.iter().position(|p| *p == earlier_root).unwrap();
+
+    // Renamed with F2, which shows in the menu and outlasts the window.
+    cx.update(|_, cx| dialog.update(cx, |d, cx| d.select(index, cx)));
+    cx.simulate_keystrokes("f2");
+    assert!(cx.update(|_, cx| dialog.read(cx).is_renaming()));
+    cx.simulate_input("BottleCap (real)");
+    cx.simulate_keystrokes("enter");
+    assert!(!cx.update(|_, cx| dialog.read(cx).is_renaming()));
+    assert_eq!(
+        cx.update(|_, cx| project_name(&earlier_root, cx)),
+        "BottleCap (real)"
+    );
+    assert_eq!(
+        persistence::project_names()
+            .get(&earlier_root)
+            .map(String::as_str),
+        Some("BottleCap (real)")
+    );
+
+    // Removed with its button, which leaves the dialog open on the rest.
+    cx.run_until_parked();
+    let remove = cx
+        .debug_bounds(Box::leak(
+            format!("project-remove-{index}").into_boxed_str(),
+        ))
+        .expect("the selected project's remove button");
+    cx.simulate_click(remove.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| workspace.read(cx).active_modal::<ProjectsView>().is_some()));
+    assert!(!cx.update(|_, cx| dialog.read(cx).projects().contains(&earlier_root)));
+    assert!(!persistence::recent_projects().contains(&earlier_root));
+    assert!(!persistence::project_names().contains_key(&earlier_root));
+    assert_eq!(
+        cx.update(|_, cx| project_name(&earlier_root, cx)),
+        "BottleCap"
+    );
+
+    // The window's own project, renamed, shows its new name in the title bar.
+    cx.update(|_, cx| dialog.update(cx, |d, cx| d.select(0, cx)));
+    cx.simulate_keystrokes("f2");
+    cx.simulate_input("Mine");
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| workspace.read(cx).active_modal::<ProjectsView>().is_none()));
+    assert_eq!(cx.update(|_, cx| project_name(&root, cx)), "Mine");
+    // Renaming it back to its folder's name forgets the name.
+    cx.update(|_, cx| rename_project(&root, "", cx)).unwrap();
+    assert!(!persistence::project_names().contains_key(&root));
+}
+
+#[gpui::test]
+fn a_window_with_no_project_welcomes_with_the_projects_opened_before(cx: &mut TestAppContext) {
+    let earlier = tempfile::tempdir().unwrap();
+    let earlier_root = std::fs::canonicalize(earlier.path()).unwrap();
+    workspace_for(Some(&earlier_root), cx);
+    let (_workspace, cx) = workspace_for(None, cx);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("projects-dialog").is_some());
+    assert!(cx.debug_bounds("project-row-0").is_some());
+}
+
 /// Runs git in a folder for a test's repository, with an identity so commits work anywhere.
 fn git(dir: &Path, args: &[&str]) {
     let status = std::process::Command::new("git")
@@ -1217,4 +1317,65 @@ fn where_panels_were_dragged_is_kept_with_the_project(cx: &mut TestAppContext) {
         .unwrap();
     assert!(right.visible);
     assert_eq!(right.active.as_deref(), Some("left"));
+}
+
+#[gpui::test]
+fn choosers_open_where_they_were_asked_for(cx: &mut TestAppContext) {
+    let (_dir, root) = project(&[("a.rs", "fn a() {}\nfn b() {}\n")]);
+    let (workspace, cx) = workspace_for(Some(&root), cx);
+    open(&workspace, root.join("a.rs"), cx);
+    let anchor = |beside_caret: bool, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| w.chooser_anchor(beside_caret, window, cx))
+        })
+    };
+
+    // A click: at the mouse, whatever it's about.
+    let at = point(px(400.), px(300.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    for beside_caret in [true, false] {
+        let bounds = anchor(beside_caret, cx).expect("an anchor at the mouse");
+        assert_eq!(bounds.origin, at);
+    }
+
+    // A key: beside the caret for a choice about the code there, else the window's own place.
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    let caret = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .active_editor(cx)
+            .and_then(|e| e.read(cx).caret_bounds(cx))
+    });
+    assert!(caret.is_some());
+    assert_eq!(anchor(true, cx), caret);
+    assert_eq!(anchor(false, cx), None);
+}
+
+#[gpui::test]
+fn about_says_which_gleipnir_this_is(cx: &mut TestAppContext) {
+    let (workspace, cx) = workspace_for(None, cx);
+    cx.dispatch_action(About);
+    let lines = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .active_modal::<AboutDialog>()
+            .map(|about| about.read(cx).lines().to_vec())
+    });
+    let lines = lines.expect("the About dialog");
+    let value = |label: &str| {
+        lines
+            .iter()
+            .find(|(l, _)| *l == label)
+            .map(|(_, v)| v.clone())
+            .unwrap()
+    };
+    assert_eq!(value("Version"), env!("CARGO_PKG_VERSION"));
+    assert!(!value("Commit").is_empty());
+    assert!(
+        value("Program").contains("workspace"),
+        "the test binary's own path"
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(cx.update(|_, cx| workspace.read(cx).active_modal::<AboutDialog>().is_none()));
 }

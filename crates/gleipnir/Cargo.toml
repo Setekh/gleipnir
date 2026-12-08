@@ -16,6 +16,7 @@ gleipnir-code-nav.workspace = true
 gleipnir-core.workspace = true
 gleipnir-debugger-ui.workspace = true
 gleipnir-editor.workspace = true
+gleipnir-new-project.workspace = true
 gleipnir-project-panel.workspace = true
 gleipnir-packages.workspace = true
 gleipnir-search.workspace = true

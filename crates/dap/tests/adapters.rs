@@ -416,6 +416,42 @@ fn go_through_delve() {
 }
 
 #[test]
+fn csharp_through_netcoredbg() {
+    let project = project(&[
+        (
+            "Sample.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <OutputType>Exe</OutputType>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>\n",
+        ),
+        (
+            "Program.cs",
+            "var count = 3;\nvar point = (X: 1, Y: 2);\nvar total = count + point.X + point.Y;\nSystem.Console.WriteLine($\"total {total}\");\n",
+        ),
+    ]);
+    if which("dotnet").is_none() {
+        eprintln!("skipped: dotnet isn't installed");
+        return;
+    }
+    let target = adapter_for("csharp")
+        .unwrap()
+        .run_targets(&project.root)
+        .remove(0);
+    let output = debug(
+        &project,
+        "csharp",
+        target,
+        Expect {
+            file: "Program.cs",
+            line: 3,
+            local: "count",
+            value: "3",
+            also: None,
+            settable: true,
+        },
+    );
+    eprintln!("csharp output: {output:?}");
+}
+
+#[test]
 fn odin_through_lldb_dap() {
     let project = project(&[(
         "app/main.odin",

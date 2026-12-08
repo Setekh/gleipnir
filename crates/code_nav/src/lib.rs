@@ -8,6 +8,8 @@ mod panels;
 mod picker;
 mod provider;
 mod rename;
+mod unity;
+mod waiting;
 
 pub use apply::apply_workspace_edit;
 pub use find_in_files::FindInFiles;
@@ -15,6 +17,7 @@ pub use panels::{PROBLEMS_PANEL, ProblemsPanel, USAGES_PANEL, Usage, UsagesPanel
 pub use picker::{Picker, PickerItem};
 pub use provider::LspSemantics;
 pub use rename::RenameModal;
+pub use waiting::{Readiness, WaitingPopup, readiness};
 
 use gleipnir_core::{GotoKind, LanguageServerEvent, LanguageServers, Location, ServerStatus};
 use gleipnir_editor::{EditorEvent, EditorView};
@@ -23,8 +26,8 @@ use gleipnir_text::Utf16Point;
 use gleipnir_ui::Theme;
 use gleipnir_workspace::Workspace;
 use gpui::{
-    App, AppContext as _, Context, Entity, KeyBinding, Subscription, Window, actions, div,
-    prelude::*, px,
+    App, AppContext as _, Bounds, Context, Entity, KeyBinding, Pixels, Subscription, Window,
+    actions, div, prelude::*, px,
 };
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -45,6 +48,8 @@ actions!(
         RestartLanguageServer,
         FindInPath,
         ReplaceInPath,
+        /// Has Unity write the project's solution and project files, which C# reads.
+        WriteUnityProjectFiles,
     ]
 );
 
@@ -53,6 +58,7 @@ pub fn bind_keys(cx: &mut App) {
     find_in_files::bind_keys(cx);
     panels::bind_keys(cx);
     rename::bind_keys(cx);
+    waiting::bind_keys(cx);
     let editor = Some("Editor");
     #[cfg(target_os = "macos")]
     cx.bind_keys([
@@ -124,6 +130,8 @@ pub fn add_to_workspace(
     workspace.register_action(|w, _: &ShowProblems, window, cx| {
         w.toggle_panel(PROBLEMS_PANEL, window, cx)
     });
+    workspace
+        .register_action(|w, _: &WriteUnityProjectFiles, _, cx| unity::write_project_files(w, cx));
     workspace.register_action(|w, _: &RestartLanguageServer, _, cx| {
         let Some(buffer) = active_buffer(w, cx) else {
             return;
@@ -186,6 +194,9 @@ fn attach(
     });
     servers.update(cx, |servers, cx| servers.register_buffer(&buffer, cx));
     editor.update(cx, |editor, cx| editor.refresh_annotations(cx));
+    if let Some(path) = buffer.read(cx).path().map(PathBuf::from) {
+        unity::offer_project_files(workspace, &path, window, cx);
+    }
     // Hints and semantic colors are asked for again when the file's server changes state, as
     // a server answers emptily until it's loaded the project.
     let weak_editor = editor.downgrade();
@@ -345,12 +356,32 @@ fn go_to(
             .path()
             .map(|p| (p.to_path_buf(), model.buffer().offset_to_utf16(offset)))
     };
-    let request = workspace
-        .language_servers()
-        .read(cx)
-        .goto(&buffer, offset, kind, cx);
+    let anchor = workspace.chooser_anchor(true, window, cx);
+    let name = word_at(&buffer, offset, cx).unwrap_or_default();
+    let title = match kind {
+        GotoKind::Implementation => format!("Finding implementations of {name}…"),
+        GotoKind::TypeDefinition => format!("Finding the type of {name}…"),
+        GotoKind::Definition => format!("Finding the declaration of {name}…"),
+    };
     cx.spawn_in(window, async move |this, cx| {
-        let result = request.await;
+        let target = buffer.clone();
+        let Some(result) = waiting::request_when_ready(
+            this.clone(),
+            cx,
+            buffer.clone(),
+            title,
+            anchor,
+            move |w, cx| {
+                w.language_servers()
+                    .read(cx)
+                    .goto(&target, offset, kind, cx)
+            },
+            |result| result.as_ref().is_ok_and(Vec::is_empty) || result.is_err(),
+        )
+        .await
+        else {
+            return;
+        };
         this.update_in(cx, |workspace, window, cx| match result {
             Err(error) => workspace.show_error(format!("{error:#}"), cx),
             Ok(locations) if locations.is_empty() => {
@@ -368,14 +399,14 @@ fn go_to(
                         .any(|l| &l.path == path && l.start <= *point && *point <= l.end)
                 });
                 if usages_if_here && on_declaration {
-                    find_usages(workspace, false, window, cx);
+                    find_usages_at(workspace, false, anchor, window, cx);
                 } else {
                     let title = match kind {
                         GotoKind::Implementation => "Choose Implementation",
                         GotoKind::TypeDefinition => "Choose Type Declaration",
                         GotoKind::Definition => "Choose Declaration",
                     };
-                    choose_location(workspace, title, locations, window, cx);
+                    choose_location(workspace, title, locations, anchor, window, cx);
                 }
             }
         })
@@ -389,6 +420,7 @@ fn choose_location(
     workspace: &mut Workspace,
     title: &'static str,
     locations: Vec<Location>,
+    anchor: Option<Bounds<Pixels>>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
@@ -408,7 +440,7 @@ fn choose_location(
     cx.spawn_in(window, async move |this, cx| {
         let usages = previews.await;
         this.update_in(cx, |workspace, window, cx| {
-            show_usage_picker(workspace, title, root, usages, window, cx)
+            show_usage_picker(workspace, title, root, usages, anchor, window, cx)
         })
         .ok();
     })
@@ -420,6 +452,7 @@ fn show_usage_picker(
     title: &str,
     root: Option<PathBuf>,
     usages: Vec<Usage>,
+    anchor: Option<Bounds<Pixels>>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
@@ -437,13 +470,10 @@ fn show_usage_picker(
         .collect();
     let handle = cx.weak_entity();
     let title = title.to_string();
-    // Beside the caret, as IntelliJ's choosers are, with the hover out of the way.
-    let anchor = workspace.active_editor(cx).and_then(|editor| {
-        editor.update(cx, |editor, cx| {
-            editor.dismiss_popups(cx);
-            editor.caret_bounds(cx)
-        })
-    });
+    // Where it was asked for, as IntelliJ's choosers are, with the hover out of the way.
+    if let Some(editor) = workspace.active_editor(cx) {
+        editor.update(cx, |editor, cx| editor.dismiss_popups(cx));
+    }
     workspace.toggle_modal_at(anchor, window, cx, move |_, cx| {
         Picker::new(
             title,
@@ -470,14 +500,22 @@ fn find_usages(
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {
+    let anchor = workspace.chooser_anchor(true, window, cx);
+    find_usages_at(workspace, in_panel, anchor, window, cx)
+}
+
+fn find_usages_at(
+    workspace: &mut Workspace,
+    in_panel: bool,
+    anchor: Option<Bounds<Pixels>>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
     let Some((_, buffer, offset)) = cursor(workspace, cx) else {
         return;
     };
     let name = word_at(&buffer, offset, cx).unwrap_or_default();
-    let request = workspace
-        .language_servers()
-        .read(cx)
-        .references(&buffer, offset, cx);
+    let title = format!("Finding usages of {name}…");
     let root = workspace.root().map(PathBuf::from);
     let panel = workspace.panel::<UsagesPanel>(cx);
     if in_panel && let Some(panel) = &panel {
@@ -487,9 +525,26 @@ fn find_usages(
         workspace.show_panel(USAGES_PANEL, cx);
     }
     cx.spawn_in(window, async move |this, cx| {
-        let locations = match request.await {
-            Ok(locations) => locations,
-            Err(error) => {
+        let target = buffer.clone();
+        let result = waiting::request_when_ready(
+            this.clone(),
+            cx,
+            buffer.clone(),
+            title,
+            anchor,
+            move |w, cx| {
+                w.language_servers()
+                    .read(cx)
+                    .references(&target, offset, cx)
+            },
+            |result| result.as_ref().is_ok_and(Vec::is_empty) || result.is_err(),
+        )
+        .await;
+        let locations = match result {
+            // Closing the popup cancelled it.
+            None => return,
+            Some(Ok(locations)) => locations,
+            Some(Err(error)) => {
                 this.update(cx, |w, cx| w.show_error(format!("{error:#}"), cx))
                     .ok();
                 return;
@@ -510,7 +565,7 @@ fn find_usages(
                 open_location(workspace, usage.path.clone(), usage.start, true, window, cx);
             } else {
                 let title = format!("Usages of {name} ({})", usages.len());
-                show_usage_picker(workspace, &title, root, usages, window, cx);
+                show_usage_picker(workspace, &title, root, usages, anchor, window, cx);
             }
         })
         .ok();
@@ -631,6 +686,7 @@ fn show_intentions(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
         return;
     };
     let range = editor.read(cx).selections().primary().range();
+    let anchor = workspace.chooser_anchor(true, window, cx);
     let request = workspace
         .language_servers()
         .read(cx)
@@ -672,7 +728,7 @@ fn show_intentions(workspace: &mut Workspace, window: &mut Window, cx: &mut Cont
                 })
                 .collect();
             let handle = cx.weak_entity();
-            workspace.toggle_modal(window, cx, move |_, cx| {
+            workspace.toggle_modal_at(anchor, window, cx, move |_, cx| {
                 Picker::new(
                     "Intentions",
                     items,
@@ -764,24 +820,91 @@ fn reformat(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Wor
     .detach();
 }
 
-/// The active file's server, in the status bar, when it's doing something or isn't working.
+/// Everything loading in the background that features wait on, for the status bar: finding SDKs,
+/// installing tools, and servers starting or loading the project. Each is one line of text.
+pub fn background_activity(workspace: &Workspace, cx: &App) -> Vec<String> {
+    let mut activity = Vec::new();
+    let toolchains = workspace.toolchains().read(cx);
+    if toolchains.is_detecting() {
+        activity.push("Finding the project's SDKs and tools".to_string());
+    }
+    for package in toolchains.packages() {
+        for tool in package.tools.iter().filter(|t| t.installing) {
+            let line = format!("Installing {}", tool.name);
+            if !activity.contains(&line) {
+                activity.push(line);
+            }
+        }
+    }
+    if let Some(project) = workspace.project()
+        && let Some((done, total)) = project.read(cx).status().indexing
+    {
+        activity.push(format!("Indexing symbols {done} / {total}"));
+    }
+    let mut servers: Vec<_> = workspace.language_servers().read(cx).statuses().collect();
+    servers.sort_by_key(|(package, _)| *package);
+    for (package, status) in servers {
+        let Some(server) = gleipnir_packages::registry()
+            .package(package)
+            .and_then(|p| p.manifest.server.as_ref())
+            .map(|s| s.tool.clone())
+        else {
+            continue;
+        };
+        let line = match status {
+            ServerStatus::Starting => format!("{server}: starting"),
+            ServerStatus::Installing => format!("Installing {server}"),
+            ServerStatus::Running { busy: Some(task) } => format!("{server}: {task}"),
+            _ => continue,
+        };
+        if !activity.contains(&line) {
+            activity.push(line);
+        }
+    }
+    activity
+}
+
+/// The status bar's view of language support: a spinner and what's loading while anything is,
+/// as features wait on it; otherwise the active file's server, quietly, or why it isn't working.
 fn status_item(workspace: &mut Workspace, cx: &mut Context<Workspace>) -> Option<gpui::AnyElement> {
+    let theme = cx.global::<Theme>().clone();
+    let activity = background_activity(workspace, cx);
+    if let Some(first) = activity.first() {
+        let text = match activity.len() {
+            1 => format!("{first}…"),
+            n => format!("{first}… (+{} more)", n - 1),
+        };
+        let tooltip = activity.join("\n");
+        return Some(
+            div()
+                .id("background-activity")
+                .debug_selector(|| "background-activity".into())
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .max_w(px(420.))
+                .text_color(theme.text_muted)
+                .child(gleipnir_ui::spinner(
+                    "background-activity-spinner",
+                    12.,
+                    theme.accent,
+                ))
+                .child(div().min_w_0().truncate().child(text))
+                .tooltip(gleipnir_ui::Tooltip::text(tooltip))
+                .into_any_element(),
+        );
+    }
     let buffer = active_buffer(workspace, cx)?;
     let (package, server) = LanguageServers::server_name_for(&buffer, cx)?;
-    let theme = cx.global::<Theme>().clone();
-    let (text, color) = match workspace.language_servers().read(cx).status(&package)? {
-        ServerStatus::Starting => (format!("{server}: starting…"), theme.text_muted),
-        ServerStatus::Installing => (format!("installing {server}…"), theme.text_muted),
-        ServerStatus::Running { busy: Some(task) } => {
-            (format!("{server}: {task}"), theme.text_muted)
-        }
-        ServerStatus::Running { busy: None } => (server.clone(), theme.text_faint),
-        ServerStatus::Missing(_) => (format!("{server} isn't installed"), theme.warning),
-        ServerStatus::Failed(_) => (format!("{server} stopped"), theme.error),
-    };
-    let tooltip = match workspace.language_servers().read(cx).status(&package)? {
-        ServerStatus::Missing(why) | ServerStatus::Failed(why) => Some(why.clone()),
-        _ => None,
+    let (text, color, why) = match workspace.language_servers().read(cx).status(&package)? {
+        ServerStatus::Missing(why) => (
+            format!("{server} isn't installed"),
+            theme.warning,
+            Some(why.clone()),
+        ),
+        ServerStatus::Failed(why) => (format!("{server} stopped"), theme.error, Some(why.clone())),
+        _ => (server.clone(), theme.text_faint, None),
     };
     Some(
         div()
@@ -791,7 +914,7 @@ fn status_item(workspace: &mut Workspace, cx: &mut Context<Workspace>) -> Option
             .truncate()
             .text_color(color)
             .child(text)
-            .when_some(tooltip, |d, why| {
+            .when_some(why, |d, why| {
                 d.cursor_pointer()
                     .on_click(cx.listener(move |w, _, _, cx| w.show_error(why.clone(), cx)))
             })

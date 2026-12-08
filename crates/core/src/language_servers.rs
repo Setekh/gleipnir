@@ -263,11 +263,127 @@ impl LanguageServers {
             .filter(|h| h.is_alive())
     }
 
+    /// What the file's server can do, once it's said: until it has answered `initialize`, its
+    /// capabilities are empty, which would read as it being able to do nothing.
+    /// The servers that update what refers to files when they move, as rust-analyzer updates
+    /// `mod` declarations and TypeScript's imports: the tool names of those running that asked to
+    /// be told before any of these moves. `renames` are `(from, to)`, while `from` still exists.
+    pub fn reference_updaters(&self, renames: &[(PathBuf, PathBuf)]) -> Vec<String> {
+        self.rename_servers(renames)
+            .into_iter()
+            .map(|(package, _, _)| {
+                registry()
+                    .package(&package)
+                    .and_then(|p| p.manifest.server.as_ref())
+                    .map_or(package.clone(), |s| s.tool.clone())
+            })
+            .collect()
+    }
+
+    /// Running servers that want `willRenameFiles` for some of these moves, with those moves.
+    fn rename_servers(
+        &self,
+        renames: &[(PathBuf, PathBuf)],
+    ) -> Vec<(String, Arc<LanguageServer>, Vec<lsp::FileRename>)> {
+        let mut found = Vec::new();
+        for (package, server) in &self.servers {
+            if !matches!(server.status, ServerStatus::Running { .. }) {
+                continue;
+            }
+            let Some(handle) = server.handle.clone().filter(|h| h.is_alive()) else {
+                continue;
+            };
+            let Some(options) = handle
+                .capabilities()
+                .workspace
+                .and_then(|w| w.file_operations)
+                .and_then(|f| f.will_rename)
+            else {
+                continue;
+            };
+            let wanted: Vec<lsp::FileRename> = renames
+                .iter()
+                .filter(|(from, _)| file_operation_matches(&options, from))
+                .map(|(from, to)| lsp::FileRename {
+                    old_uri: path_to_uri(from).to_string(),
+                    new_uri: path_to_uri(to).to_string(),
+                })
+                .collect();
+            if !wanted.is_empty() {
+                found.push((package.clone(), handle, wanted));
+            }
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    }
+
+    /// Asks the servers that want to know for the edits that keep references right after these
+    /// moves, before they happen: what they answer refers to the files where they are now.
+    pub fn will_rename_files(
+        &self,
+        renames: &[(PathBuf, PathBuf)],
+        cx: &App,
+    ) -> Task<Result<Vec<lsp::WorkspaceEdit>>> {
+        let requests: Vec<_> = self
+            .rename_servers(renames)
+            .into_iter()
+            .map(|(package, handle, files)| {
+                let request =
+                    handle.request::<req::WillRenameFiles>(lsp::RenameFilesParams { files });
+                async move {
+                    request
+                        .await
+                        .map_err(|e| anyhow!("{package}'s server couldn't update references: {e}"))
+                }
+            })
+            .collect();
+        cx.background_spawn(async move {
+            let mut edits = Vec::new();
+            for answer in futures::future::join_all(requests).await {
+                edits.extend(answer?);
+            }
+            Ok(edits)
+        })
+    }
+
+    /// Tells the servers that asked to know that files moved.
+    pub fn did_rename_files(&self, renames: &[(PathBuf, PathBuf)]) {
+        for server in self.servers.values() {
+            let Some(handle) = server.handle.clone().filter(|h| h.is_alive()) else {
+                continue;
+            };
+            let Some(options) = handle
+                .capabilities()
+                .workspace
+                .and_then(|w| w.file_operations)
+                .and_then(|f| f.did_rename)
+            else {
+                continue;
+            };
+            // Matched by the new paths, as the old ones are gone.
+            let files: Vec<lsp::FileRename> = renames
+                .iter()
+                .filter(|(_, to)| file_operation_matches(&options, to))
+                .map(|(from, to)| lsp::FileRename {
+                    old_uri: path_to_uri(from).to_string(),
+                    new_uri: path_to_uri(to).to_string(),
+                })
+                .collect();
+            if !files.is_empty() {
+                handle.notify::<notif::DidRenameFiles>(lsp::RenameFilesParams { files });
+            }
+        }
+    }
+
     pub fn capabilities_for(
         &self,
         buffer: &Entity<BufferModel>,
         cx: &App,
     ) -> Option<lsp::ServerCapabilities> {
+        let package = Self::package_for(buffer, cx)?;
+        if !matches!(self.status(&package), Some(ServerStatus::Running { .. })) {
+            return None;
+        }
         Some(self.server_for(buffer, cx)?.capabilities())
     }
 
@@ -292,8 +408,14 @@ impl LanguageServers {
     /// Starts syncing a buffer with its language's server, starting the server if needed.
     pub fn register_buffer(&mut self, buffer: &Entity<BufferModel>, cx: &mut Context<Self>) {
         let id = buffer.entity_id();
-        if self.documents.contains_key(&id) {
-            return;
+        let path_now = buffer.read(cx).path().map(Path::to_path_buf);
+        match self.documents.get(&id) {
+            // A file that moved is closed under its old name and opened under the new one.
+            Some(document) if path_now.as_deref() != Some(document.path.as_path()) => {
+                self.close_document(id)
+            }
+            Some(_) => return,
+            None => {}
         }
         let model = buffer.read(cx);
         let (Some(path), Some(language)) = (model.path().map(Path::to_path_buf), model.language())
@@ -926,11 +1048,24 @@ impl LanguageServers {
                     return;
                 };
                 if let Some(handle) = &document.opened_on {
+                    // Some servers, like ols, only re-read a file's declarations when it's saved,
+                    // and from the text sent with it when they ask for that.
+                    let include_text = match handle.capabilities().text_document_sync {
+                        Some(lsp::TextDocumentSyncCapability::Options(options)) => {
+                            match options.save {
+                                Some(lsp::TextDocumentSyncSaveOptions::SaveOptions(save)) => {
+                                    save.include_text.unwrap_or(false)
+                                }
+                                _ => false,
+                            }
+                        }
+                        _ => false,
+                    };
                     handle.notify::<notif::DidSaveTextDocument>(lsp::DidSaveTextDocumentParams {
                         text_document: lsp::TextDocumentIdentifier {
                             uri: path_to_uri(&document.path),
                         },
-                        text: None,
+                        text: include_text.then(|| buffer.read(cx).buffer().text()),
                     });
                 }
             }
@@ -997,12 +1132,14 @@ impl LanguageServers {
         buffer: &Entity<BufferModel>,
         cx: &App,
     ) -> Result<Arc<LanguageServer>> {
-        if let Some(server) = self.server_for(buffer, cx) {
+        let package = Self::package_for(buffer, cx)
+            .ok_or_else(|| anyhow!("no language server handles this file"))?;
+        // Nothing may be asked before it has answered `initialize`.
+        let running = matches!(self.status(&package), Some(ServerStatus::Running { .. }));
+        if running && let Some(server) = self.server_for(buffer, cx) {
             self.catch_up(buffer, cx);
             return Ok(server);
         }
-        let package = Self::package_for(buffer, cx)
-            .ok_or_else(|| anyhow!("no language server handles this file"))?;
         Err(match self.status(&package) {
             Some(ServerStatus::Starting) => anyhow!("the language server is still starting"),
             Some(ServerStatus::Installing) => anyhow!("the language server is being installed"),
@@ -1549,6 +1686,38 @@ fn goto_locations(response: Option<lsp::GotoDefinitionResponse>) -> Vec<Location
             .filter_map(|l| location(&l.target_uri, l.target_selection_range))
             .collect(),
     }
+}
+
+/// Whether a server's file operation filters cover a path, by its glob and whether it's a file or
+/// a folder. Globs are matched against the whole path, as servers write them like `**/*.ts`.
+fn file_operation_matches(options: &lsp::FileOperationRegistrationOptions, path: &Path) -> bool {
+    let is_dir = path.is_dir();
+    options.filters.iter().any(|filter| {
+        if filter
+            .scheme
+            .as_deref()
+            .is_some_and(|scheme| scheme != "file")
+        {
+            return false;
+        }
+        let kind_matches = match filter.pattern.matches {
+            Some(lsp::FileOperationPatternKind::File) => !is_dir,
+            Some(lsp::FileOperationPatternKind::Folder) => is_dir,
+            None => true,
+        };
+        let ignore_case = filter
+            .pattern
+            .options
+            .as_ref()
+            .and_then(|o| o.ignore_case)
+            .unwrap_or(false);
+        kind_matches
+            && globset::GlobBuilder::new(&filter.pattern.glob)
+                .literal_separator(true)
+                .case_insensitive(ignore_case)
+                .build()
+                .is_ok_and(|glob| glob.compile_matcher().is_match(path))
+    })
 }
 
 #[cfg(test)]

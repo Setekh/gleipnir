@@ -3,6 +3,7 @@
 //! they draw.
 
 mod agents;
+mod close_prompt;
 mod colors;
 mod keys;
 mod mouse;
@@ -10,14 +11,18 @@ mod panel;
 mod session;
 mod view;
 
-pub use agents::{AGENTS, Agent, AgentSetup, CLAUDE_CODE, CODEX, add_agent_setup, agent_launch};
+pub use agents::{
+    AGENTS, Agent, AgentSession, AgentSetup, CLAUDE_CODE, CODEX, SessionFlags, add_agent_setup,
+    agent_launch, new_session_id,
+};
+pub use close_prompt::CloseAgentPrompt;
 pub use keys::{paste_bytes, to_bytes};
 pub use panel::{AGENTS_PANEL, AgentsPanel, PanelKind, TERMINAL_PANEL, TerminalPanel};
 pub use session::{Launch, Session, SessionEvent};
 pub use view::{Clear, Copy, OpenLocation, Paste, ScrollPageDown, ScrollPageUp, TerminalView};
 
 use gleipnir_workspace::Workspace;
-use gpui::{App, AppContext as _, Context, KeyBinding, NoAction, Window, actions};
+use gpui::{App, AppContext as _, Context, Focusable as _, KeyBinding, NoAction, Window, actions};
 
 actions!(
     terminal,
@@ -77,6 +82,7 @@ fn shell_keys() -> Vec<&'static str> {
 }
 
 pub fn bind_keys(cx: &mut App) {
+    close_prompt::bind_keys(cx);
     let terminal = Some("Terminal");
     let mut bindings: Vec<KeyBinding> = shell_keys()
         .into_iter()
@@ -139,7 +145,8 @@ pub fn add_to_workspace(workspace: &mut Workspace, _: &mut Window, cx: &mut Cont
             return;
         };
         workspace.show_panel(AGENTS_PANEL, cx);
-        let launch = agent_launch(&CLAUDE_CODE, workspace, cx);
+        start_pending_agents(workspace, window, cx);
+        let launch = new_agent_launch(&CLAUDE_CODE, workspace, cx);
         if let Some(panel) = agents_tabs(workspace, cx) {
             panel.update(cx, |panel, cx| {
                 panel.send_to_agent(&reference, launch, window, cx)
@@ -147,7 +154,19 @@ pub fn add_to_workspace(workspace: &mut Workspace, _: &mut Window, cx: &mut Cont
         }
     });
     workspace.register_action(|workspace, _: &CloseTerminal, window, cx| {
-        if let Some(panel) = workspace.panel::<TerminalPanel>(cx) {
+        // The tab in front in whichever tool window has focus: an agent's asks first.
+        if let Some(agents) = agents_tabs(workspace, cx)
+            && agents
+                .read(cx)
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+        {
+            agents.update(cx, |panel, cx| {
+                if let Some(view) = panel.active_view().cloned() {
+                    panel.request_close(&view, window, cx);
+                }
+            });
+        } else if let Some(panel) = workspace.panel::<TerminalPanel>(cx) {
             panel.update(cx, |panel, cx| panel.close_active(window, cx));
         }
     });
@@ -204,12 +223,42 @@ fn open_agent(
     cx: &mut Context<Workspace>,
 ) {
     workspace.show_panel(AGENTS_PANEL, cx);
-    let launch = agent_launch(agent, workspace, cx);
+    start_pending_agents(workspace, window, cx);
+    let launch = new_agent_launch(agent, workspace, cx);
     if let Some(panel) = agents_tabs(workspace, cx) {
         panel.update(cx, |panel, cx| {
             panel.open_agent(agent, Some(launch), window, cx)
         });
     }
+}
+
+/// How to start an agent afresh, with a new session's id if it takes one.
+fn new_agent_launch(agent: &Agent, workspace: &Workspace, cx: &App) -> (Launch, Option<String>) {
+    let session = new_session_id(agent);
+    let launch = agent_launch(
+        agent,
+        workspace,
+        session.as_deref().map(AgentSession::New),
+        cx,
+    );
+    (launch, session)
+}
+
+/// Brings back the agents' tabs from before, which otherwise wait for the panel to show, so an
+/// agent asked for now finds its tab rather than starting another.
+fn start_pending_agents(
+    workspace: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(panel) = agents_tabs(workspace, cx) else {
+        return;
+    };
+    if !panel.read(cx).has_pending() {
+        return;
+    }
+    let launches = panel.read(cx).pending_launches(workspace, cx);
+    panel.update(cx, |panel, cx| panel.start_pending(launches, window, cx));
 }
 
 #[cfg(test)]

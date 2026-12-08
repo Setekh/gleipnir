@@ -192,6 +192,70 @@ fn newline_on_a_whitespace_only_line_leaves_no_trailing_whitespace() {
 }
 
 #[test]
+fn newline_on_an_empty_line_takes_the_indentation_of_the_code_around() {
+    assert_eq!(
+        run("fn a() {\n    x();\n|\n}", |cx| drop(cx.newline())),
+        "fn a() {\n    x();\n\n    |\n}"
+    );
+    // Just inside a block, a level in from its opener.
+    assert_eq!(
+        run("fn a() {\n|\n}", |cx| drop(cx.newline())),
+        "fn a() {\n\n    |\n}"
+    );
+    // Further in than that, as typed, stays.
+    assert_eq!(
+        run("fn a() {\n    x();\n        |", |cx| drop(cx.newline())),
+        "fn a() {\n    x();\n\n        |"
+    );
+}
+
+#[test]
+fn tab_at_the_start_of_a_line_goes_straight_to_its_indentation() {
+    assert_eq!(
+        run(
+            "fn a() {\n    if x {\n        y();\n|\n    }\n}",
+            |cx| drop(cx.indent())
+        ),
+        "fn a() {\n    if x {\n        y();\n        |\n    }\n}"
+    );
+    // A line with code on it is moved there, with the cursor before the code.
+    assert_eq!(
+        run("fn a() {\n|x();\n}", |cx| drop(cx.indent())),
+        "fn a() {\n    |x();\n}"
+    );
+    // A closing bracket's line goes to its opener's indentation.
+    assert_eq!(
+        run("fn a() {\n    if x {\n        y();\n|}\n}", |cx| drop(
+            cx.indent()
+        )),
+        "fn a() {\n    if x {\n        y();\n    |}\n}"
+    );
+    // At or past it, Tab indents a step as before.
+    assert_eq!(
+        run("fn a() {\n    |x();\n}", |cx| drop(cx.indent())),
+        "fn a() {\n        |x();\n}"
+    );
+}
+
+#[test]
+fn smart_indentation_uses_tabs_when_the_language_does() {
+    let odin = EditConfig {
+        hard_tabs: true,
+        ..config()
+    };
+    assert_eq!(
+        run_with(&odin, "main :: proc() {\n\tfor {\n|", |cx| drop(
+            cx.indent()
+        )),
+        "main :: proc() {\n\tfor {\n\t\t|"
+    );
+    assert_eq!(
+        run_with(&odin, "main :: proc() {\n\tx()\n|", |cx| drop(cx.newline())),
+        "main :: proc() {\n\tx()\n\n\t|"
+    );
+}
+
+#[test]
 fn newline_applies_to_every_cursor() {
     assert_eq!(run("a|\nb|", |cx| drop(cx.newline())), "a\n|\nb\n|");
 }

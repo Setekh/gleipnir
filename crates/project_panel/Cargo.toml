@@ -10,6 +10,7 @@ name = "gleipnir_project_panel"
 [dependencies]
 anyhow.workspace = true
 futures.workspace = true
+gleipnir-code-nav.workspace = true
 gleipnir-core.workspace = true
 gleipnir-index.workspace = true
 gleipnir-ui.workspace = true
@@ -23,3 +24,4 @@ gleipnir-test-support = { path = "../test_support" }
 gleipnir-editor.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = "3"
+gleipnir-lsp.workspace = true

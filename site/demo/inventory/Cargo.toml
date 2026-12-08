@@ -1,0 +1,7 @@
+[package]
+name = "inventory"
+version = "0.1.0"
+edition = "2021"
+
+# Its own workspace, though it sits in Gleipnir's repository.
+[workspace]

@@ -22,6 +22,7 @@ gleipnir-debugger-ui = { path = "crates/debugger_ui" }
 gleipnir-editor = { path = "crates/editor" }
 gleipnir-index = { path = "crates/index" }
 gleipnir-lsp = { path = "crates/lsp" }
+gleipnir-new-project = { path = "crates/new_project" }
 gleipnir-packages = { path = "crates/packages" }
 gleipnir-project-panel = { path = "crates/project_panel" }
 gleipnir-search = { path = "crates/search" }

@@ -1,9 +1,95 @@
-# Gleipnir
+<p align="center"><img src="packaging/icon/gleipnir-256.png" width="112" alt="Gleipnir's icon"></p>
+
+<h1 align="center">Gleipnir</h1>
+
+<p align="center"><b>A native IDE that debugs your tests in Rust, Odin and TypeScript.</b><br>
+IntelliJ's way of working — Search Everywhere, Ctrl+B, breakpoints in the gutter, a test tree, a
+Commit window — in an app written in Rust on <a href="https://gpui.rs">GPUI</a>.</p>
+
+<p align="center">
+  <a href="https://github.com/Setekh/gleipnir/releases/latest">Download</a> ·
+  <a href="https://setekh.github.io/gleipnir/">Website</a> ·
+  <a href="https://setekh.github.io/gleipnir/docs.html">Guide</a> ·
+  <a href="https://setekh.github.io/gleipnir/docs.html#shortcuts">Shortcuts</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Setekh/gleipnir/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Setekh/gleipnir?color=e0b65c&label=release"></a>
+  <img alt="Linux and macOS" src="https://img.shields.io/badge/platforms-Linux%20%7C%20macOS-82b6ee">
+  <img alt="Written in Rust" src="https://img.shields.io/badge/written%20in-Rust-e3a65d">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-a8cb7f"></a>
+</p>
+
+![A Rust test stopped at a breakpoint in the code it calls, with values beside each line, the call stack and the variables](site/images/debug-rust.png)
 
 An IDE written in Rust on [GPUI](https://gpui.rs), for TypeScript, JavaScript, Odin, Rust, Go and
 C#, with Markdown, JSON, HTML and CSS, and Unity projects (see [docs/UNITY.md](docs/UNITY.md)).
+It runs on Linux (Arch, Omarchy) and macOS on Apple silicon.
 
-Status: a project-based editor with a file tree, tabs, split panes, image and SVG previews,
+## Highlights
+
+### Debug a test, not just a program
+
+Put the caret in a test and press Ctrl+Shift+F9: only that test runs, under lldb-dap for Rust and
+Odin, js-debug for TypeScript or delve for Go, and stops at your breakpoints with values beside the
+code, the frames and a variables tree. Breakpoints take conditions, hit counts and log messages.
+
+| Odin, through lldb-dap | TypeScript and vitest, through js-debug |
+| --- | --- |
+| ![An Odin test stopped inside the procedure it calls](site/images/debug-odin.png) | ![A vitest test stopped in the TypeScript it calls](site/images/debug-ts.png) |
+
+### Every test in a tree
+
+cargo, `odin test`, vitest, jest and `go test`, from the caret, a module, a file or the whole
+project. Results fill in live, each failure keeps its own output, the gutter marks what passed, and
+Rerun Failed runs only what broke.
+
+![Rust tests in a tree, one failed, with its assertion's output](site/images/tests-rust.png)
+
+### Code insight from real language servers
+
+rust-analyzer, ols, the TypeScript server, gopls and csharp-ls, installed the first time they're
+needed: completion, documentation, go to declaration and implementations, usages, rename, quick
+fixes, reformatting and Problems, on IntelliJ's keys. Double Shift searches files, classes, symbols
+and actions at once.
+
+| Completion | Search Everywhere |
+| --- | --- |
+| ![Completion in Rust](site/images/completion-rust.png) | ![Search Everywhere](site/images/search.png) |
+
+### Git as IntelliJ has it
+
+Changes in the gutter as you type, the Commit window, a log with its branch graph, blame, side by
+side diffs, three-way merges and interactive rebase, all on your own `git`.
+
+![The Git log's branch graph](site/images/git-log.png)
+
+### AI: coding agents, wired into the IDE
+
+Ctrl+Esc opens your own Claude Code in the Agents window, signed in by you; Codex is a click away.
+Gleipnir holds no API keys and never sees what they send. Claude Code's tabs resume their
+conversations when the project opens again, and Ctrl+Alt+K sends the selection to the agent.
+
+Every window is also an **MCP server** for its project, and agents started from it are connected
+automatically: they read your open files with their unsaved edits, your selection and Problems,
+find definitions and usages through the language server, run tests and programs through
+Gleipnir's runner, and edit open files as one undoable step — or **propose an edit** for you to
+review change by change:
+
+![An edit proposed by an agent over MCP, shown as a diff to accept or reject change by change](site/images/review.png)
+
+Any MCP client can connect with `gleipnir mcp`. And as you type, grey suggestions come from a small
+code model (Qwen2.5-Coder) that Gleipnir runs on your machine with llama.cpp; nothing leaves it.
+
+### And
+
+Multi-cursor editing, split panes, smart indentation, auto-save, themes as TOML files, a terminal, per-project SDKs with managed tool installs, New Project and
+Manage Projects, and updates that install themselves. The [guide](https://setekh.github.io/gleipnir/docs.html)
+covers it all.
+
+## Everything it does
+
+Gleipnir is a project-based editor with a file tree, tabs, split panes, image and SVG previews,
 multi-cursor editing, IntelliJ-style Search Everywhere, per-project SDKs with managed tool installs,
 and code intelligence from language servers: completion, documentation, go to declaration and
 implementations, usages, problems, rename, quick fixes and reformatting. Programs run and debug from
@@ -13,6 +99,19 @@ beside the code, and a console. Git works as in IntelliJ too: changes in the gut
 window, a log with its branch graph, blame, merges and interactive rebase. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and [docs/ROADMAP.md](docs/ROADMAP.md)
 for the plan.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Odin tests, all passed](site/images/tests-odin.png) | ![Vitest tests grouped under their describe](site/images/tests-ts.png) |
+| Odin's `@(test)` procedures with `odin test` | vitest in TypeScript, grouped under `describe` |
+| ![Documentation on hover in TypeScript](site/images/hover-ts.png) | ![A type error underlined and listed in Problems](site/images/problems-ts.png) |
+| Documentation on hover | Problems from the language server |
+| ![The Commit window](site/images/commit.png) | ![The welcome screen with recent projects](site/images/welcome.png) |
+| The Commit window, with the change in the gutter | The welcome screen: open, rename or remove projects |
+| ![Languages and Tools](site/images/languages.png) | ![Settings](site/images/settings.png) |
+| Languages & Tools: SDKs found and tools installed | Settings, applied at once |
 
 ## Building
 
@@ -116,6 +215,8 @@ searches much harder, and has found real bugs that the default run missed.
   extraction.
 - `crates/text`: rope buffer, undo, selections, and every editing command as a pure function.
 - `crates/test_support`: helpers shared by the UI tests.
+- `site`: the website and its screenshots, the demo projects they're taken of, and the scenes
+  `script/screenshots` plays.
 - `packaging`: the app icon; for macOS the `Info.plist` and the disk image window (`dmg.py` for
   dmgbuild, and its background); for Linux the launcher and `install.sh`.
 
@@ -185,6 +286,17 @@ state folder, never system-wide, the first time they're needed, unless that's tu
 Settings. Each project's layout is saved outside
 the project, in `~/Library/Application Support/Gleipnir` on macOS
 and `~/.local/state/gleipnir` on Linux.
+
+The [guide](https://setekh.github.io/gleipnir/docs.html) explains each of these, with every shortcut.
+
+## Website
+
+The website is the static pages in `site/`: `index.html`, the guide in `docs.html`, and the
+screenshots in `site/images`. `script/screenshots` takes the screenshots again from the real app, on
+Linux under Hyprland: it makes demo projects in Rust, Odin and TypeScript (`site/demo`) and plays the
+scenes in `site/scenes` against them, each window fullscreen on a virtual monitor of its own.
+`script/publish-site` publishes the site to GitHub Pages, at https://setekh.github.io/gleipnir/, as
+the public repository's `gh-pages` branch, which holds only the site.
 
 ## Build notes
 

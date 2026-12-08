@@ -59,7 +59,7 @@ and can be tested without a window.
 gleipnir                 binary: startup, wiring, keymap defaults
    |
    +-- project_panel   search   code_nav   debugger_ui   settings_ui   git_ui   agent
-   +-- suggest   terminal   updater
+   +-- suggest   terminal   updater   new_project
    |        (each feature contributes panels and actions to the workspace)
    |
 workspace                window layout, docks, tool rail, split panes, tabs, action registry
@@ -70,7 +70,8 @@ ui                       theme, text input, virtual list, tree, popover, context
    |
 core                     GPUI entities around the services below: BufferStore, LanguageServers, Debugger
 - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-packages    manifests, package registry, SDK registry, tool resolution and installation
+packages    manifests, package registry, SDK registry and downloads, tool resolution and
+            installation, new project templates
 lsp         JSON-RPC transport and typed LSP client
 dap         DAP transport, session state machine, child sessions
 index       file scanning, fuzzy matching, tree-sitter symbol index
@@ -128,6 +129,11 @@ The grammars' highlight queries need care, as they were written for different ed
   blocks. The text in each block, with its emphasis, code and links, has a grammar of its own,
   which highlighting parses over each block in view, in place, so its positions are the
   document's, and paints over the block's colours.
+- **File watching reports changes, not reads.** Linux's inotify also says when files are opened
+  and read, and passing those on was a loop: a language server told a file changed read it, and
+  the read came back as another change. On a Unity project that grew csharp-ls by gigabytes a
+  minute. `GLEIPNIR_LSP_LOG=<file>` traces every message to and from the servers, for finding
+  such things.
 - **Markup languages map onto the same colours.** A JSON key is a property, CSS's at-rules are
   keywords, and Markdown's headings, code, links and emphasis take keyword, string, label and
   parameter colours, so themes need nothing new.
@@ -154,6 +160,19 @@ down again within a time window, with no other key in between.
 symbol index and git status. The project tree reads git status and change events from it too, so a
 folder is only ever watched and scanned once. Changes inside ignored top-level folders, like
 `target/`, don't trigger git refreshes, as builds churn through them constantly.
+
+The tree's options button sets how it's shown, per project: folders on top or mixed in by name,
+hidden (dot) files, ignored files, and only what Git says has changed, which opens the folders
+leading to the changes. They're applied as the rows are built (`FileTree::rows_with`), so nothing
+is read again. Alt+Insert (Cmd+N) offers a file or a folder, as IntelliJ's New does; a name ending
+in `/` makes a folder either way.
+
+Dropping files or folders onto a folder opens IntelliJ's Move dialog rather than moving at once.
+Its Update references is offered when a running server registered `workspace/willRenameFiles` for
+those paths (rust-analyzer for `mod` declarations, TypeScript for imports): the server's edits
+are applied first, while the files are where its answer expects them, then they move and the
+servers that asked are sent `didRenameFiles`. A moved file that's open is closed on its server
+under the old name and opened under the new one.
 
 Matching is our own, in `index::fuzzy`: a dynamic program that rewards word starts, camelCase humps
 and consecutive runs, so `usrCtl` finds `UserController`. Searches run on every core and keep only the
@@ -270,6 +289,32 @@ blocks editing: the affected features are disabled until it's there.
 | Odin | ols | lldb-dap | Odin install directory |
 | TS / JS | a TS server, preferring the project's own `typescript` | js-debug | Node install |
 
+### New Project
+
+File › New Project… (also in the main toolbar's project menu) is IntelliJ's New Project dialog, in
+`new_project`: the kinds of project on the left (Rust binary or library, Go, TypeScript with
+optional vitest, C# console, Odin, empty), and on the right the name, the folder it goes in, the
+kind's options, its SDK and whether to `git init` (with a `.gitignore`, and nothing committed).
+Create says why it can't be used until it can. What a project starts with is plain data in
+`packages::templates`, written directly rather than by `cargo new` or `dotnet new`, so it's instant
+and tested without the tools: only the version of the chosen SDK matters, for the Rust edition, Go's
+`go` line and .NET's target framework. `npm install` and `git init` are the only tools run, with the
+chosen SDK's environment, and their failing leaves the project made, with a warning. The project
+opens in a window of its own with the SDK it was created with.
+
+The SDK chooser lists what the window detected, adds a folder by hand, or downloads one, as
+IntelliJ's Download JDK does (`packages::sdk_install`). Each vendor's own list says what there is,
+and a download is checked against the checksum it publishes before anything is unpacked: sha256 in
+Go's list, Node's `SHASUMS256.txt`, sha512 in .NET's release metadata (its archive rather than
+`dotnet-install.sh`, so it's verified like the rest), and the digest GitHub gives Odin's assets.
+Downloads stream to disk, are unpacked into a staging folder and moved to the state folder's
+`sdks/<kind>/<version>` only when complete, then added like an SDK added by hand, for every
+project; the window's own project is pinned to the SDK it had, as added SDKs come first among the
+defaults. Rust is the exception: rustup's `cargo` and `rustc` are proxies that need `RUSTUP_HOME`,
+which the Rust SDK's environment doesn't set, so a verified `rustup-init` installs into rustup's own
+`~/.cargo` and `~/.rustup` (or `CARGO_HOME` and `RUSTUP_HOME`), where Gleipnir already looks, and an
+existing rustup gets the toolchain added instead.
+
 ## Code intelligence
 
 `LanguageServers` (in `core`, owned by the workspace) runs one server per package and project,
@@ -280,10 +325,37 @@ catches its document up: if the server's copy is behind, the whole text goes fir
 events it already covered are skipped by version. That's what lets the editor ask for completion in
 the same keystroke that typed the character.
 
+A buffer that reloads because another program changed its file (an agent in the terminal, a
+formatter, a checkout) tells its servers it was saved, with the text when they ask for it. Some
+servers, ols among them, re-read what a file declares only on save; without that, Ctrl+click on
+something an agent just added to an open file found nothing.
+
 A server is *busy* while it reports `$/progress`, and, for servers whose manifest says
 `reports_ready` (rust-analyzer), until it says it's quiescent. Without that, the gaps between its
-loading steps look like readiness, and early requests get empty answers. When an answer is empty
-while the server is busy, the status bar says so instead of "not found". Servers configured through
+loading steps look like readiness, and early requests get empty answers.
+
+What's loading is always visible: the status bar shows a spinner and the first of everything
+features wait on (finding SDKs, installing tools, servers starting or loading the project, indexing
+symbols), with the rest in its tooltip. Navigation that waits on a server says so where it was
+asked for: if the answer takes more than a moment, a small popup at the mouse or caret names what
+it's finding and what the server is still doing, and Esc cancels. An answer that's empty, or an
+error, while the server is starting, installing or busy isn't the final word: the request waits
+for the server's next change of state until it's ready, then asks again (`code_nav/src/waiting.rs`).
+Nothing is asked of a server, and none of its capabilities are believed, until it has answered
+`initialize`: before then it advertises nothing, which read as "this server can't find
+declarations".
+
+A run says what it's waiting for too. Its console notes when it's waiting for the project's SDKs to
+be found, and the Run panel's header shows a spinner, how long it's been going, and, until the
+program prints anything, that it has no output yet and what its language's server is still
+loading, since a test runner can be silent for a long time before its first result while both
+compete for the machine.
+
+Choosers open where they were asked for (`Workspace::chooser_anchor`): at the mouse when a click
+opened them, as for a Run icon or Ctrl+click, and beside the caret when a key did and the choice is
+about the code there, as for Alt+Enter or several declarations. Otherwise, like Run's configuration
+list from its shortcut, they open at the top of the window. A Run icon offers Run and Debug in a
+small menu at the icon. Servers configured through
 `initializationOptions` get them from their manifest; TypeScript uses that to keep tsserver's
 syntax-only server from answering navigation before the project has loaded.
 
@@ -313,6 +385,11 @@ a server can't do something, such as implementations under ols.
 requests, and a state machine for a session's events. It runs the same under test as in the app,
 and `crates/dap/tests/adapters.rs` drives the real adapters with it, building a small program in
 each language, stopping at a breakpoint, reading a local and stepping.
+
+C# programs debug with netcoredbg. Unity's editor is a run target of the `Attach` kind, for what's
+already running: it's always debugged, with an `attach` request its adapter makes, never run.
+DotRush's Mono debugger finds the editor from `Library/EditorInstance.json` and connects to its
+debugger agent on 127.0.0.1, at 56000 plus the editor's process id modulo 1000.
 
 `Debugger` (in `core`, owned by the Debug panel) holds what the window runs:
 
@@ -388,10 +465,21 @@ fall behind and show nothing until typing stopped. tsserver loads a project, and
 on its first completion, which takes seconds in a monorepo, so servers marked `warm_up` are asked
 once as the first file opens and show as loading the project until they answer.
 
+### Projects
+
+Manage Projects… (File menu, or the project menu) lists the projects opened before, the window's
+own first: open one, rename it (F2), which only changes what it's called in Gleipnir, or take it
+off the list (Delete), which keeps its saved layout for when it's opened again. Names are kept in
+`project-names.json` in the state folder, read once into a global, and every window's title is
+redrawn when one changes. A window with no project shows the same list in its empty pane, as
+IntelliJ's Welcome screen, and opening a project from there replaces the window. The recent list is
+changed under a lock and state files are written through a temporary file of each writer's own, so
+windows (or tests) saving at once never lose one another's changes.
+
 ### Main toolbar
 
 The OS title bar is replaced by IntelliJ's main toolbar, drawn by the workspace: the project, whose
-menu lists recent projects; the Git branch, read from `.git/HEAD` and polled; and items features
+menu lists recent projects and Manage Projects…; the Git branch, read from `.git/HEAD` and polled; and items features
 add, ordered by a number: the run configuration with Run, Debug and Stop, Search Everywhere and
 Settings. On macOS the window's buttons sit over its left end, gpui is told the app owns dragging
 the title bar, and empty parts of the bar move or zoom the window. On Linux the window asks for
@@ -407,6 +495,11 @@ for the compositor's title bar instead. The branch's menu lists local
 branches, then remote ones, most recently committed to first, and switches with `git switch`,
 which refuses rather than lose uncommitted work; its message is shown as it is.
 
+About Gleipnir, in the app menu (File on Linux), shows the version, the commit it was built from
+(recorded by the workspace crate's build script), and the path of the program that's running, so
+it's clear which of several installed copies is open. `gleipnir --version` prints the same
+version and commit.
+
 ### Settings
 
 `Settings` (in `packages`, as plain data) is read from `settings.json` with a default for every
@@ -418,6 +511,15 @@ as it draws. The Settings screen lists each setting as data, with a label, a des
 control (a switch, a stepper or a choice), which is what its search runs over. Shortcuts added on
 its Keymap page are appended to `keymap.conf` and bound at once; removing one rebinds every key from
 the defaults, as gpui can't take a binding back alone.
+
+Auto-save (on by default) lives in `BufferStore`, which watches every buffer it opens: any change
+to one, including fresh diagnostics or a finished parse, restarts a one-second wait, and only the
+wait after the latest change saves (`auto_save::verdict` decides). The workspace saves every changed
+file when its window loses focus. With "only when there are no errors", a file with syntax errors,
+or with errors its language server reported for the text as it is, waits. A server that hasn't
+reported on the latest text gets two more seconds; after that the syntax decides alone, since some
+servers (ols, cargo check) report only on save and their old errors would otherwise hold a fixed
+file back forever.
 
 `settings.json` and the themes folder are looked at once a second (a few file times), and read again
 when they change, so they can be changed by hand or by an AI agent and the window follows.
@@ -540,6 +642,20 @@ and its service. Agents' tabs are in their own tool window on the right, Agents 
 strip, as `AgentsPanel` around a `TerminalPanel`), which offers the agents when it's empty rather
 than starting one.
 
+Agents' tabs last until they're closed. An agent that can be given a session id and resume it
+(`Agent::sessions`; Claude Code's `--session-id` and `--resume`) is started under a random UUID
+Gleipnir keeps, and the Agents window saves its tabs' agents and sessions with the project's
+layout. When the project opens again they wait until the window shows, or an agent is asked for,
+then start with `--resume <id>`. A session the agent never saved, as when nothing was asked in it,
+fails to resume at once; the shell script then clears the screen and starts it afresh under the
+same id, while a failure after a few seconds is the session's own end. Codex picks its own ids, so
+its tabs don't come back. An agent that ends in its tab (`/exit`, Ctrl+C twice) leaves the tab
+there, with a bar under it offering to go on: Enter in the tab, its Resume button, asking for the
+agent again, or the Agents window showing again after being hidden (`Panel::on_show`) starts it in
+the same tab with `--resume <id>`. Closing an agent's tab (its ×, or Close Terminal with it focused) asks
+first, as that's the end of it, with "Don't show this again", which is `agents.confirm_close` in
+Settings › Appearance.
+
 Using Claude Code this way is what Anthropic documents: its legal and compliance page allows "an
 end user … signing in to the unmodified Claude Code binary with their own Claude subscription",
 and its VS Code page says to "run `claude` in the editor's integrated terminal" where there's no
@@ -563,6 +679,14 @@ says something, and tabs or spaces it doesn't mention come from EditorConfig, as
 JavaScript configs (`prettier.config.js` and the like) are run with Node, as Prettier does, and
 remembered until they change; a project's are run in the background as it opens, so opening a file
 doesn't wait. Changing any of these files re-indents the open files.
+
+Typing indents as IntelliJ's smart indent does (`text/src/ops.rs`). Enter keeps the line's
+indentation, a level deeper after an opening bracket; on a blank line, which has none, it's the
+indentation the code calls for: the last line with something on it, a level deeper if that ends
+with an opening bracket, a level shallower for a line starting with a closing one. Tab with the
+cursor in a line's indentation, short of that, goes straight there (moving any code on the line
+with it); at or past it, Tab indents a step. Reformat Code (Ctrl+Alt+L, Cmd+Alt+L on macOS) formats
+the whole file with its language server, as one undo step.
 
 ### Updates
 
