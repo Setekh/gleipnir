@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Gleipnir — a native IDE for Rust, Odin and TypeScript</title>
-  <meta name="description" content="Gleipnir is a fast, native IDE written in Rust on GPUI, with IntelliJ-style navigation, a real debugger for programs and tests, a test runner and Git, for Rust, Odin, TypeScript, JavaScript, Go and C#.">
-  <meta property="og:title" content="Gleipnir — a native IDE for Rust, Odin and TypeScript">
-  <meta property="og:description" content="IntelliJ's way of working — navigation, debugging, tests and Git — in a native app that opens instantly.">
+  <title>Gleipnir: a native IDE for Rust, Odin and TypeScript</title>
+  <meta name="description" content="Gleipnir is a native IDE written in Rust on GPUI, with IntelliJ's keys and ways: a debugger for programs and tests, a test runner, code insight from language servers, Git, and coding agents wired in over MCP.">
+  <meta property="og:title" content="Gleipnir: a native IDE for Rust, Odin and TypeScript">
+  <meta property="og:description" content="Put the caret in a test, press Ctrl+Shift+F9, and it stops at your breakpoint.">
   <meta property="og:image" content="images/debug-rust.png">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,9 +21,8 @@
       <div class="links">
         <a href="#debugging">Debugging</a>
         <a href="#tests">Tests</a>
-        <a href="#insight">Code insight</a>
         <a href="#agents">AI</a>
-        <a href="docs.html">Docs</a>
+        <a href="docs.html">Guide</a>
         <a href="https://github.com/Setekh/gleipnir">GitHub</a>
         <a class="button primary" href="#install">Download</a>
       </div>
@@ -29,83 +31,93 @@
 
   <header class="hero">
     <div class="wrap">
-      <img class="logo" src="icon.svg" alt="Gleipnir's icon">
-      <h1>A native IDE that <em>debugs your tests</em> in Rust, Odin and TypeScript</h1>
-      <p class="lede">Gleipnir works the way IntelliJ does — Search Everywhere, Ctrl+B, breakpoints in the
-        gutter, a test tree, a Commit window — in a native app written in Rust on GPUI that opens
-        in a blink and stays quick while you type.</p>
-      <div class="actions">
-        <a class="button primary" href="#install">Download for Linux and macOS</a>
-        <a class="button" href="docs.html">Read the guide</a>
+      <h1>A native IDE for Rust, Odin and TypeScript</h1>
+      <div class="moment">
+        <div>
+          <p class="lede">Gleipnir works the way IntelliJ does, <strong>with the same keys</strong>:
+            Search Everywhere, breakpoints in the gutter, a test tree and a Commit window. It's
+            written in Rust, so it opens in a blink and stays quick while you type.</p>
+          <div class="actions">
+            <a class="button primary" href="#install">Download for Linux and macOS</a>
+            <a class="button" href="docs.html">Read the guide</a>
+          </div>
+        </div>
+        <div class="press">
+          <p>Put the caret in a test and press</p>
+          <div class="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F9</kbd></div>
+          <p class="then">It stops at your breakpoint, inside the code the test calls.</p>
+        </div>
       </div>
-      <p class="note">Free and open source · Arch, Omarchy and macOS (Apple silicon) · Updates itself</p>
       <figure class="shot">
         <img src="images/debug-rust.png" alt="Gleipnir stopped at a breakpoint inside a Rust test: values beside the code, the call stack and the variables below" width="2880" height="1800">
       </figure>
-      <div class="langs">
-        <span class="lang">Rust</span>
-        <span class="lang">Odin</span>
-        <span class="lang">TypeScript</span>
-        <span class="lang">JavaScript</span>
-        <span class="lang">Go</span>
-        <span class="lang">C#</span>
-        <span class="lang">Unity projects</span>
-        <span class="lang">Markdown</span>
-        <span class="lang">JSON</span>
-        <span class="lang">HTML</span>
-        <span class="lang">CSS</span>
-      </div>
+      <ul class="langs" aria-label="Languages">
+        <li>Rust</li>
+        <li>Odin</li>
+        <li>TypeScript</li>
+        <li>JavaScript</li>
+        <li>Go</li>
+        <li>C#</li>
+        <li>Unity projects</li>
+        <li>Markdown</li>
+        <li>JSON</li>
+        <li>HTML</li>
+        <li>CSS</li>
+      </ul>
     </div>
   </header>
 
-  <section class="feature wide" id="debugging">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">Debugging</div>
-          <h2>Put a breakpoint in the code, start the test that reaches it</h2>
-          <p>Put the caret in a test and press <kbd>Ctrl+Shift+F9</kbd>. Gleipnir builds it with debug
-            information, starts it under the right debugger — lldb-dap for Rust and Odin, js-debug for
-            TypeScript, delve for Go — and stops where you asked: values beside each line, the call
-            stack, and every variable in a tree you can open up.</p>
+  <main>
+    <section class="feature" id="debugging">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><kbd>Ctrl</kbd><kbd>F8</kbd></div>
+            <p class="mac">On macOS <kbd>⌘</kbd><kbd>F8</kbd></p>
+          </div>
+          <div>
+            <h2>Breakpoints that stop inside your tests</h2>
+            <p>Set a breakpoint, then debug the test that reaches it. Gleipnir builds the test with
+              debug information and starts only that one under its language's debugger: lldb-dap for
+              Rust and Odin, js-debug for TypeScript, delve for Go. When it stops you see the values
+              beside each line, the call stack, and every variable in a tree you can open up.</p>
+          </div>
         </div>
         <div class="tabbed">
-          <div class="tabs" role="tablist">
-            <button role="tab" aria-selected="false" data-tab="rust">Rust</button>
+          <div class="tabs" role="tablist" aria-label="Language">
             <button role="tab" aria-selected="true" data-tab="odin">Odin</button>
             <button role="tab" aria-selected="false" data-tab="ts">TypeScript</button>
+            <button role="tab" aria-selected="false" data-tab="rust">Rust</button>
           </div>
-          <figure class="shot" data-pane="rust"><img loading="lazy" src="images/debug-rust.png" alt="A Rust test stopped at a breakpoint in the function it calls, on the loop's second pass" width="2880" height="1800"></figure>
           <figure class="shot shown" data-pane="odin"><img loading="lazy" src="images/debug-odin.png" alt="An Odin test stopped inside the procedure it calls, through lldb-dap" width="2880" height="1800"></figure>
           <figure class="shot" data-pane="ts"><img loading="lazy" src="images/debug-ts.png" alt="A vitest test stopped in the TypeScript it calls, through js-debug" width="2880" height="1800"></figure>
+          <figure class="shot" data-pane="rust"><img loading="lazy" src="images/debug-rust.png" alt="A Rust test stopped at a breakpoint in the function it calls" width="2880" height="1800"></figure>
+        </div>
+        <div class="details">
+          <div><h3>Breakpoints that keep up</h3><p>Conditions, hit counts and log messages. They belong to the project, are saved with it, and move with their line as you edit.</p></div>
+          <div><h3>Step, watch, evaluate</h3><p><kbd>F8</kbd> steps over, <kbd>F7</kbd> into, <kbd>Shift+F8</kbd> out. Run to the caret, add watches, and evaluate any expression in the stopped frame.</p></div>
+          <div><h3>Programs too</h3><p>Cargo binaries, Go mains, Odin packages, package.json scripts and any TypeScript file run or debug from the Run icon beside <code>main</code>. Unity's editor attaches.</p></div>
         </div>
       </div>
-      <div class="cards">
-        <div class="card"><h3>Breakpoints that keep up</h3><p>Conditions, hit counts and logpoints. They belong to the project, are saved with it, and move with their line as you edit.</p></div>
-        <div class="card"><h3>Step, watch, evaluate</h3><p>Step over, into and out (<kbd>F8</kbd> <kbd>F7</kbd> <kbd>Shift+F8</kbd>), run to the caret, add watches, and evaluate any expression in the stopped frame.</p></div>
-        <div class="card"><h3>Programs, scripts, and Unity</h3><p>Cargo binaries, Go mains, Odin packages, package.json scripts and any TS or JS file run or debug from a Run icon beside <code>main</code>. Unity's editor attaches.</p></div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature" id="tests">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">Test runner</div>
-          <h2>Every test in a tree, every failure where it happened</h2>
-          <p>Run the test under the caret, a module, a file or the whole crate. Results fill in live,
-            each test keeps its own output, and the gutter marks which passed and which failed.</p>
-          <ul>
-            <li><strong>Rust</strong> with cargo, unit and integration tests alike</li>
-            <li><strong>Odin</strong> with <code>odin test</code>, one procedure or the package</li>
-            <li><strong>TypeScript and JavaScript</strong> with vitest or jest</li>
-            <li><strong>Go</strong> with <code>go test</code>, subtests nested under theirs</li>
-            <li><strong>Rerun Failed</strong> runs only what broke; any test in the tree debugs on its own</li>
-          </ul>
+    <section class="feature" id="tests">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>F10</kbd></div>
+            <p class="mac">On macOS <kbd>⌃</kbd><kbd>⇧</kbd><kbd>R</kbd></p>
+          </div>
+          <div>
+            <h2>Every test in a tree, every failure where it happened</h2>
+            <p>Run the test under the caret, its module, the file or the whole project. Results fill
+              in as each test finishes, a failed test keeps its own output, and the gutter marks
+              what passed. <strong>Rerun Failed</strong> runs only what broke, and any test in the
+              tree can be debugged on its own.</p>
+          </div>
         </div>
         <div class="tabbed">
-          <div class="tabs" role="tablist">
+          <div class="tabs" role="tablist" aria-label="Language">
             <button role="tab" aria-selected="true" data-tab="rust">Rust</button>
             <button role="tab" aria-selected="false" data-tab="odin">Odin</button>
             <button role="tab" aria-selected="false" data-tab="ts">TypeScript</button>
@@ -114,28 +126,31 @@
           <figure class="shot" data-pane="odin"><img loading="lazy" src="images/tests-odin.png" alt="An Odin package's tests, all passed" width="2880" height="1800"></figure>
           <figure class="shot" data-pane="ts"><img loading="lazy" src="images/tests-ts.png" alt="Vitest tests grouped under their describe block" width="2880" height="1800"></figure>
         </div>
+        <div class="details">
+          <div><h3>Rust</h3><p>cargo, unit and integration tests alike, from a test, a module or the crate.</p></div>
+          <div><h3>Odin</h3><p><code>odin test</code>, one <code>@(test)</code> procedure or the whole package.</p></div>
+          <div><h3>TypeScript, JavaScript and Go</h3><p>vitest or jest, whichever the project uses, grouped by <code>describe</code>; <code>go test</code> with subtests under their test.</p></div>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature flip" id="insight">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">Code insight</div>
-          <h2>Real language servers, IntelliJ's keys</h2>
-          <p>rust-analyzer, ols, the TypeScript server, gopls and csharp-ls, installed for you the
-            first time they're needed, into Gleipnir's own folder.</p>
-          <ul>
-            <li><strong>Completion</strong> as you type, with parameter info</li>
-            <li><strong>Ctrl+B</strong> and Ctrl+click to the declaration; on a declaration, its usages</li>
-            <li><strong>Implementations, usages, file structure</strong></li>
-            <li><strong>Rename</strong> across files, <strong>quick fixes</strong> on <kbd>Alt+Enter</kbd>, <strong>Reformat</strong></li>
-            <li><strong>Problems</strong> for the whole project, <kbd>F2</kbd> to the next one</li>
-          </ul>
+    <section class="feature" id="insight">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><kbd>Ctrl</kbd><kbd>B</kbd></div>
+            <p class="mac">On macOS <kbd>⌘</kbd><kbd>B</kbd></p>
+          </div>
+          <div>
+            <h2>Real language servers, IntelliJ's keys</h2>
+            <p>rust-analyzer, ols, the TypeScript server, gopls and csharp-ls, installed the first
+              time they're needed into Gleipnir's own folder. <kbd>Ctrl+B</kbd> goes to a
+              declaration; on a declaration it lists the usages. Completion comes as you type, and
+              documentation on hover.</p>
+          </div>
         </div>
         <div class="tabbed">
-          <div class="tabs" role="tablist">
+          <div class="tabs" role="tablist" aria-label="Feature">
             <button role="tab" aria-selected="true" data-tab="completion">Completion</button>
             <button role="tab" aria-selected="false" data-tab="hover">Documentation</button>
             <button role="tab" aria-selected="false" data-tab="problems">Problems</button>
@@ -144,196 +159,212 @@
           <figure class="shot" data-pane="hover"><img loading="lazy" src="images/hover-ts.png" alt="A TypeScript function's signature and documentation on hover" width="2880" height="1800"></figure>
           <figure class="shot" data-pane="problems"><img loading="lazy" src="images/problems-ts.png" alt="A type error underlined in the editor and listed in Problems" width="2880" height="1800"></figure>
         </div>
+        <div class="details">
+          <div><h3>Rename and fix</h3><p><kbd>Shift+F6</kbd> renames across files. <kbd>Alt+Enter</kbd> offers the server's quick fixes. <kbd>Ctrl+Alt+L</kbd> reformats.</p></div>
+          <div><h3>Find what's related</h3><p>Usages, implementations, the type's declaration, and the file's structure, each on its own key.</p></div>
+          <div><h3>Problems, project-wide</h3><p>Errors and warnings underlined as you type, listed for the whole project; <kbd>F2</kbd> goes to the next one.</p></div>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature" id="search">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">Search Everywhere</div>
-          <h2>Double Shift, and type</h2>
-          <p>Files, classes, symbols and actions in one list, matched the way you think:
-            <code>usrCtl</code> finds <code>UserController</code>. Symbols come from Gleipnir's own index,
-            so they're there before a language server has finished loading.</p>
-          <p>Or go straight to what you want: <kbd>Ctrl+Shift+N</kbd> for a file, <kbd>Ctrl+N</kbd> for a
-            class, <kbd>Ctrl+E</kbd> for recent files, <kbd>Ctrl+Shift+F</kbd> to find in files.</p>
+    <section class="feature" id="search">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><kbd>Shift</kbd><kbd>Shift</kbd></div>
+            <p class="mac">The same on macOS</p>
+          </div>
+          <div>
+            <h2>Press Shift twice and type</h2>
+            <p>Files, classes, symbols and actions in one list, matched the way you think:
+              <code>usrCtl</code> finds <code>UserController</code>. Symbols come from Gleipnir's own
+              index, so they're there before a language server has finished loading. Or go straight
+              to a file with <kbd>Ctrl+Shift+N</kbd>, a class with <kbd>Ctrl+N</kbd>, or recent files
+              with <kbd>Ctrl+E</kbd>.</p>
+          </div>
         </div>
         <figure class="shot"><img loading="lazy" src="images/search.png" alt="Search Everywhere listing a test, a method and an integration test for 'reorder'" width="2880" height="1800"></figure>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature flip" id="git">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">Git</div>
-          <h2>The Commit window and the log you know</h2>
-          <ul>
-            <li><strong>Changes in the gutter</strong> as you type, with Rollback for a block</li>
-            <li><strong>Commit</strong> what's ticked, amend, and push (<kbd>Ctrl+K</kbd>, <kbd>Ctrl+Shift+K</kbd>)</li>
-            <li><strong>The log</strong> with its branch graph, and each commit's files</li>
-            <li><strong>Blame</strong> in the gutter, <strong>diffs</strong> side by side, <strong>merges</strong> with conflicts resolved in three panes</li>
-            <li><strong>Interactive rebase</strong>: pick, reword, fixup and drop</li>
-          </ul>
+    <section class="feature" id="git">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><kbd>Ctrl</kbd><kbd>K</kbd></div>
+            <p class="mac">On macOS <kbd>⌘</kbd><kbd>K</kbd></p>
+          </div>
+          <div>
+            <h2>The Commit window and the log you know</h2>
+            <p>Changes show in the gutter as you type. The Commit window commits what's ticked, amends,
+              and pushes. The log draws its branch graph, and every commit's files are a click away.
+              It's all your own <code>git</code>, so your settings and hooks work as they do in a
+              terminal.</p>
+          </div>
         </div>
         <div class="tabbed">
-          <div class="tabs" role="tablist">
+          <div class="tabs" role="tablist" aria-label="Window">
             <button role="tab" aria-selected="true" data-tab="log">Log</button>
             <button role="tab" aria-selected="false" data-tab="commit">Commit</button>
           </div>
           <figure class="shot shown" data-pane="log"><img loading="lazy" src="images/git-log.png" alt="The Git log with branches and a merge drawn as a graph" width="2880" height="1800"></figure>
           <figure class="shot" data-pane="commit"><img loading="lazy" src="images/commit.png" alt="The Commit window with a changed file ticked, its change marked in the gutter" width="2880" height="1800"></figure>
         </div>
+        <div class="details">
+          <div><h3>Blame and diffs</h3><p>Who changed each line, beside it. Diffs side by side or unified, with changed words marked.</p></div>
+          <div><h3>Branches and merges</h3><p>Check out, branch and merge from the toolbar. Conflicts open in a three-way merge view.</p></div>
+          <div><h3>Interactive rebase</h3><p>Pick, reword, fixup, squash and drop, all in one window, from any commit in the log.</p></div>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature" id="agents">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">AI · Coding agents</div>
-          <h2>Claude Code and Codex, beside your code</h2>
-          <p>The Agents window runs your own installed agent in tabs, on the right of your code.
-            <kbd>Ctrl+Esc</kbd> opens Claude Code; Codex is in the + menu. Each is started through your
-            shell as typing its name would start it, signed in by you. Gleipnir installs none, holds no
-            API keys, and never sees what they send.</p>
-          <ul>
-            <li><strong>Conversations come back.</strong> Each Claude Code tab has its own session, saved with the project: open the project tomorrow and the tab resumes where it was, until you close it.</li>
-            <li><strong>Exited? Go on.</strong> After <code>/exit</code> the tab stays; Enter, Resume, or hiding and showing the window picks the conversation up again.</li>
-            <li><strong>Send to Agent</strong>: <kbd>Ctrl+Alt+K</kbd> types the file and selected lines into the agent, as <code>@src/cart.ts#L13-20</code>.</li>
-            <li><strong>Closing asks first</strong>, as a closed tab's conversation doesn't come back.</li>
-          </ul>
+    <section class="feature" id="agents">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><kbd>Ctrl</kbd><kbd>Esc</kbd></div>
+            <p class="mac">On macOS <kbd>⌘</kbd><kbd>Esc</kbd></p>
+          </div>
+          <div>
+            <h2>Claude Code and Codex, beside your code</h2>
+            <p>The Agents window runs your own installed agent in tabs on the right. Each is started
+              through your shell, as typing its name would start it, and signed in by you. Gleipnir
+              installs none, holds no API keys, and never sees what they send.</p>
+          </div>
         </div>
         <figure class="shot"><img loading="lazy" src="images/agents.png" alt="The Agents window offering Claude Code and Codex" width="2880" height="1800"></figure>
+        <div class="details">
+          <div><h3>Conversations come back</h3><p>Each Claude Code tab keeps its session with the project. Open it tomorrow and the tab resumes where it was. After <code>/exit</code>, press Enter to go on.</p></div>
+          <div><h3>Send to Agent</h3><p><kbd>Ctrl+Alt+K</kbd> types the file and the selected lines into the agent, as <code>@src/cart.ts#L13-20</code>.</p></div>
+          <div><h3>Closing asks first</h3><p>A closed tab's conversation doesn't come back, so Gleipnir checks, with "Don't show this again".</p></div>
+        </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature wide" id="mcp">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">AI · The IDE as an MCP server</div>
-          <h2>Agents that see what you see, and ask before they change it</h2>
-          <p>Every Gleipnir window is an <a href="https://modelcontextprotocol.io">MCP</a> server for its
-            project. An agent started from the Agents window is connected to it automatically, with a
-            skill telling it when to use the tools — for that session only, without touching your
-            agent's own configuration. So it reads your unsaved edits rather than stale files, finds
-            definitions through the language server rather than grep, runs the tests you'd run, and
-            offers changes you can review line by line.</p>
+    <section class="feature" id="mcp">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><span class="command">gleipnir mcp</span></div>
+          </div>
+          <div>
+            <h2>Agents that see what you see, and ask before they change it</h2>
+            <p>Every window is an <a href="https://modelcontextprotocol.io">MCP</a> server for its
+              project. An agent started from the Agents window is connected to it automatically, with
+              a skill telling it when to use the tools, for that session only. So it reads your
+              unsaved edits instead of stale files, finds definitions through the language server
+              instead of grep, runs the tests you'd run, and offers changes for you to review.</p>
+          </div>
         </div>
         <figure class="shot"><img loading="lazy" src="images/review.png" alt="An edit proposed by an agent, shown as a diff to accept or reject change by change" width="2880" height="1800"></figure>
-        <figcaption>An agent's <code>propose_edit</code>: the file as it is beside the proposal, ✓ or ✕ on each change, or Accept All.</figcaption>
-      </div>
-      <div class="cards">
-        <div class="card"><h3>See what you're doing</h3><p><code>get_open_files</code>, <code>get_selection</code> ("this function" means the one you've selected), <code>read_file</code> with your unsaved edits, <code>get_problems</code>, <code>get_git_status</code>.</p></div>
-        <div class="card"><h3>Understand the code</h3><p><code>find_definition</code> and <code>find_usages</code>, from rust-analyzer, ols, the TypeScript server and the rest: precise where a text search guesses.</p></div>
-        <div class="card"><h3>Run what you'd run</h3><p><code>run_tests</code> by file, line or name, and <code>get_test_results</code>, through the same test runner you use; <code>run_configuration</code> for programs. You see each run in the Run window.</p></div>
-        <div class="card"><h3>Change it where you can see</h3><p><code>edit_file</code> edits the open file as one step you can undo, left unsaved for you; <code>save_file</code> when asked; <code>open_file</code> to show you a line.</p></div>
-        <div class="card"><h3>Or ask first</h3><p><code>propose_edit</code> opens the change as a diff for you to accept or reject piece by piece; <code>get_proposal</code> waits for your decision. A file that changed meanwhile is merged, not overwritten.</p></div>
-        <div class="card"><h3>Only yours, only this project</h3><p>Each window listens on its own Unix socket that only your user can open. Paths outside the project are refused, by <code>..</code> or through links alike.</p></div>
-      </div>
-      <div class="two">
-        <div class="card">
-          <h3>Any MCP client</h3>
-          <p>The bridge is the app itself: <code>gleipnir mcp</code> is a stdio MCP server that connects to the window named by <code>GLEIPNIR_SOCKET</code>, which agents started from Gleipnir are given, or by <code>--socket &lt;path&gt;</code>.</p>
-          <pre><code>{ "mcpServers": { "gleipnir": {
+        <figcaption>An agent called <code>propose_edit</code>: the file as it is beside the proposal, with ✓ or ✕ on each change.</figcaption>
+        <div class="details">
+          <div><h3>See what you're doing</h3><p><code>get_open_files</code>, <code>get_selection</code>, <code>read_file</code> with unsaved edits, <code>get_problems</code>, <code>get_git_status</code>.</p></div>
+          <div><h3>Understand the code</h3><p><code>find_definition</code> and <code>find_usages</code>, answered by the language server, precise where a text search guesses.</p></div>
+          <div><h3>Run what you'd run</h3><p><code>run_tests</code> by file, line or name, <code>get_test_results</code>, and <code>run_configuration</code>, in the Run window where you see them.</p></div>
+          <div><h3>Edit where you can see it</h3><p><code>edit_file</code> changes the open file as one step you can undo, left unsaved for you. <code>open_file</code> shows you a line.</p></div>
+          <div><h3>Or ask first</h3><p><code>propose_edit</code> opens a diff to accept or reject piece by piece. A file changed meanwhile is merged, not overwritten.</p></div>
+          <div><h3>Only yours</h3><p>Each window listens on a socket only your user can open, and refuses paths outside its project.</p></div>
+        </div>
+        <div class="details pair">
+          <div>
+            <h3>Any MCP client</h3>
+            <p>Agents started elsewhere connect through the same command, given the window's socket in <code>GLEIPNIR_SOCKET</code> or <code>--socket</code>.</p>
+            <pre><code>{ "mcpServers": { "gleipnir": {
     "command": "gleipnir", "args": ["mcp"] } } }</code></pre>
-        </div>
-        <div class="card">
-          <h3>Suggestions from a model on your machine</h3>
-          <p>As you type, grey completions come from the file itself and from a small code model
-            (Qwen2.5-Coder) run locally by llama.cpp. It's shown the most related piece of your other
-            open files, so a function from another file is called with its real arguments, and on a
-            blank line it can write the block. <kbd>Tab</kbd> takes it, <kbd>Ctrl+→</kbd> a word,
-            <kbd>End</kbd> a line. Nothing leaves your computer.</p>
+          </div>
+          <div>
+            <h3>Suggestions from your own machine</h3>
+            <p>As you type, grey completions come from the file and from a small code model,
+              Qwen2.5-Coder, run locally by llama.cpp. It reads the related parts of your other open
+              files, so a function from another file gets its real arguments. <kbd>Tab</kbd> takes
+              one. Nothing you type leaves your computer.</p>
+          </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="feature flip" id="projects">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">Projects and SDKs</div>
-          <h2>Open a folder and start</h2>
-          <p>Gleipnir finds each language's SDKs — rustup toolchains, mise and asdf installs, Odin,
-            Node, Go, .NET — and installs the language servers and debuggers it needs. A project
-            remembers its layout, tabs, breakpoints and agent tabs.</p>
-          <ul>
-            <li><strong>New Project</strong>: Rust, Go, TypeScript (with vitest), C#, Odin, or empty, with an SDK it can download</li>
-            <li><strong>Manage Projects</strong>: open, rename and remove the ones you've had open</li>
-            <li><strong>Settings</strong> with a search over every page, applied at once</li>
-          </ul>
+    <section class="feature" id="projects">
+      <div class="wrap">
+        <div class="head">
+          <div>
+            <div class="keys"><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>S</kbd></div>
+            <p class="mac">On macOS <kbd>⌘</kbd><kbd>;</kbd></p>
+          </div>
+          <div>
+            <h2>Open a folder and start</h2>
+            <p>Gleipnir finds your SDKs: rustup toolchains, Odin, Node from nvm, mise or asdf, Go and
+              .NET. It installs the language servers and debuggers it needs. A project remembers its
+              tabs, layout, breakpoints and agent tabs for next time.</p>
+          </div>
         </div>
         <div class="tabbed">
-          <div class="tabs" role="tablist">
+          <div class="tabs" role="tablist" aria-label="Screen">
             <button role="tab" aria-selected="true" data-tab="welcome">Welcome</button>
-            <button role="tab" aria-selected="false" data-tab="languages">Languages &amp; Tools</button>
+            <button role="tab" aria-selected="false" data-tab="languages">Languages and tools</button>
             <button role="tab" aria-selected="false" data-tab="settings">Settings</button>
           </div>
           <figure class="shot shown" data-pane="welcome"><img loading="lazy" src="images/welcome.png" alt="The welcome screen listing recent projects to open, rename or remove" width="2880" height="1800"></figure>
           <figure class="shot" data-pane="languages"><img loading="lazy" src="images/languages.png" alt="Languages and Tools, listing Rust toolchains and Go SDKs found on the machine" width="2880" height="1800"></figure>
           <figure class="shot" data-pane="settings"><img loading="lazy" src="images/settings.png" alt="Settings, on its Appearance page" width="2880" height="1800"></figure>
         </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="feature wide" id="more">
-    <div class="wrap">
-      <div class="grid">
-        <div class="text">
-          <div class="eyebrow">And the rest</div>
-          <h2>An editor that stays out of your way</h2>
+        <div class="details">
+          <div><h3>New Project</h3><p>Rust, Go, TypeScript with vitest, C#, Odin or empty, with an SDK it can download and check for you.</p></div>
+          <div><h3>Manage Projects</h3><p>Open, rename and remove the projects you've had open, from the File menu or the welcome screen.</p></div>
+          <div><h3>Settings</h3><p>A search over every page, applied at once, and kept in a JSON file you can edit by hand.</p></div>
         </div>
       </div>
-      <div class="cards">
-        <div class="card"><h3>Multi-cursor and splits</h3><p>Add carets above and below, the next occurrence, or all of them. Split any tab right or down.</p></div>
-        <div class="card"><h3>Smart indentation</h3><p>Enter and Tab put the caret where the code says it belongs. Indentation follows <code>.editorconfig</code> and Prettier's config.</p></div>
-        <div class="card"><h3>Auto-save</h3><p>On by default, after a pause and when the window loses focus, or only once the file has no errors.</p></div>
-        <div class="card"><h3>Image and SVG previews</h3><p>Images open in a tab of their own, and SVG files show as pictures too.</p></div>
-        <div class="card"><h3>Themes as files</h3><p>A theme is a TOML file in the themes folder, applied the moment it's saved — easy for you, or an agent, to make.</p></div>
-        <div class="card"><h3>Terminal</h3><p>Tabs of shells in the project folder (<kbd>Alt+F12</kbd>). Ctrl+click a <code>path:line</code> in the output to open it.</p></div>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section class="install" id="install">
-    <div class="wrap">
-      <h2>Install Gleipnir</h2>
-      <p>Get the newest release from GitHub. Once installed, it keeps itself up to date and offers a
-        restart when a new version is ready.</p>
-      <div class="two">
-        <div class="card">
-          <h3>Linux (Arch, Omarchy)</h3>
-          <p>Download <code>gleipnir-&lt;version&gt;-linux-x86_64.tar.gz</code>, unpack it and run the installer. It goes into <code>~/.local</code>.</p>
-          <pre><code>tar xzf gleipnir-*-linux-x86_64.tar.gz
+    <section class="feature" id="more">
+      <div class="wrap">
+        <div class="head">
+          <div></div>
+          <div>
+            <h2>And an editor that keeps up with you</h2>
+          </div>
+        </div>
+        <div class="details">
+          <div><h3>Many carets and splits</h3><p>Add carets above and below, the next occurrence, or all of them. Split any tab to the right or down.</p></div>
+          <div><h3>Indentation that knows</h3><p>Enter and Tab put the caret where the code says it belongs, following <code>.editorconfig</code> and Prettier's config.</p></div>
+          <div><h3>Auto-save</h3><p>After a pause and when the window loses focus, or only once the file has no errors.</p></div>
+          <div><h3>Themes as files</h3><p>A theme is a TOML file in the themes folder, shown the moment it's saved, easy for you or an agent to make.</p></div>
+          <div><h3>Terminal</h3><p>Tabs of shells in the project folder on <kbd>Alt+F12</kbd>. Ctrl+click a <code>path:line</code> to open it.</p></div>
+          <div><h3>Updates itself</h3><p>A new release is downloaded and checked in the background, then the status bar offers a restart.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="install" id="install">
+      <div class="wrap">
+        <h2>Install Gleipnir</h2>
+        <p class="intro">Download the newest release from GitHub. It's free and MIT licensed, and once
+          installed it keeps itself up to date.</p>
+        <div class="two">
+          <div>
+            <h3>Linux: Arch and Omarchy</h3>
+            <p>Unpack <code>gleipnir-&lt;version&gt;-linux-x86_64.tar.gz</code> and run the installer, which puts it in <code>~/.local</code>.</p>
+            <pre><code>tar xzf gleipnir-*-linux-x86_64.tar.gz
 cd gleipnir-*/ &amp;&amp; ./install.sh
 gleipnir path/to/project</code></pre>
+          </div>
+          <div>
+            <h3>macOS on Apple silicon</h3>
+            <p>Open <code>Gleipnir-&lt;version&gt;-macos-arm64.dmg</code> and drag Gleipnir into Applications. Until releases are signed, allow the first launch once:</p>
+            <pre><code>xattr -dr com.apple.quarantine /Applications/Gleipnir.app</code></pre>
+          </div>
         </div>
-        <div class="card">
-          <h3>macOS (Apple silicon)</h3>
-          <p>Open <code>Gleipnir-&lt;version&gt;-macos-arm64.dmg</code> and drag Gleipnir into Applications. Until releases are signed, allow the first launch once:</p>
-          <pre><code>xattr -dr com.apple.quarantine /Applications/Gleipnir.app</code></pre>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/Setekh/gleipnir/releases/latest">Download the latest release</a>
+          <a class="button" href="docs.html#building">Build from source</a>
         </div>
       </div>
-      <p style="text-align:center;margin-top:30px">
-        <a class="button primary" href="https://github.com/Setekh/gleipnir/releases/latest">Download the latest release</a>
-        &nbsp;
-        <a class="button" href="docs.html#building">Build from source</a>
-      </p>
-    </div>
-  </section>
+    </section>
+  </main>
 
   <footer>
     <div class="wrap">
-      <span>Gleipnir — the fetter that held the wolf, made of things that don't exist.</span>
+      <span>Gleipnir is the fetter that held the wolf, made of things that don't exist.</span>
       <span class="links">
         <a href="docs.html">Guide</a>
         <a href="https://github.com/Setekh/gleipnir/releases">Releases</a>
@@ -345,7 +376,6 @@ gleipnir path/to/project</code></pre>
   <script>
     // A screenshot opens full size.
     for (const img of document.querySelectorAll(".shot img")) {
-      img.style.cursor = "zoom-in";
       img.addEventListener("click", () => window.open(img.src, "_blank"));
     }
     // Each row of tabs shows the picture it names, in its own group.
