@@ -76,7 +76,7 @@ kbd {
 .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 650; font-size: 18px; }
 .brand img { width: 30px; height: 30px; }
 .brand:hover { text-decoration: none; }
-.nav .links { display: flex; gap: 22px; margin-left: auto; font-size: 15px; }
+.nav .links { display: flex; align-items: center; gap: 22px; margin-left: auto; font-size: 15px; line-height: 1; }
 .nav .links a { color: var(--muted); }
 .nav .links a:hover { color: var(--text); text-decoration: none; }
 .nav .links a.button { color: #16130c; }
@@ -97,7 +97,7 @@ kbd {
 .button:hover { text-decoration: none; background: var(--raised); }
 .button.primary { background: var(--accent); border-color: var(--accent); color: #16130c; }
 .button.primary:hover { background: var(--accent-2); }
-.nav .button { padding: 6px 14px; }
+.nav .button { padding: 8px 14px; font-size: 14px; line-height: 1; border-radius: 7px; }
 
 .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
 
@@ -141,17 +141,16 @@ figcaption { color: var(--faint); font-size: 14px; margin-top: 10px; text-align:
   justify-content: center;
   gap: 10px;
   margin: 46px auto 0;
-  max-width: 860px;
+  max-width: 1040px;
 }
 .lang {
   padding: 6px 14px;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(224, 182, 92, 0.45);
   border-radius: 999px;
-  color: var(--muted);
+  color: var(--text);
   font-size: 14px;
-  background: var(--surface);
+  background: rgba(224, 182, 92, 0.07);
 }
-.lang.big { color: var(--text); border-color: rgba(224, 182, 92, 0.45); }
 
 /* Features, a picture beside each. */
 section.feature { padding: 88px 0; border-top: 1px solid var(--border); }
