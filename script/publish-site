@@ -1,0 +1,28 @@
+#!/bin/sh
+# Publishes the website in site/ to GitHub Pages on the public repository, as its gh-pages
+# branch: the pages, the stylesheet, the icon and the screenshots, not the demo projects or scenes.
+# Then turns Pages on for that branch if it isn't already. Needs gh, signed in with push access.
+#
+#   script/publish-site                     to Setekh/gleipnir
+#   REPO=someone/gleipnir script/publish-site
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+repo=${REPO:-Setekh/gleipnir}
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+
+cp "$root/site/index.html" "$root/site/docs.html" "$root/site/style.css" "$root/site/icon.svg" \
+    "$root/site/.nojekyll" "$out/"
+cp -R "$root/site/images" "$out/images"
+
+commit=$(git -C "$root" rev-parse --short HEAD)
+git -C "$out" init -q -b gh-pages
+git -C "$out" add -A
+git -C "$out" -c commit.gpgsign=false commit -q -m "Website, from $commit"
+git -C "$out" push -q --force "https://github.com/$repo.git" gh-pages
+
+if ! gh api "repos/$repo/pages" > /dev/null 2>&1; then
+    gh api -X POST "repos/$repo/pages" -f "source[branch]=gh-pages" -f "source[path]=/" > /dev/null
+fi
+echo "Published: $(gh api "repos/$repo/pages" --jq .html_url)"

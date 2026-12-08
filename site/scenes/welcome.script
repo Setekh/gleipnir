@@ -1,0 +1,14 @@
+# A window with no project: the projects opened before (the other scenes'), to open, rename or
+# remove; then Settings, and Languages & SDKs.
+wait 3000
+dump {shots}/welcome.json
+wait 1500
+action settings::OpenSettings
+wait 2000
+dump {shots}/settings.json
+wait 1500
+action settings::OpenLanguages
+wait 2500
+dump {shots}/languages.json
+wait 1500
+quit
