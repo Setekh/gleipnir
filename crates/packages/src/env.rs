@@ -5,6 +5,7 @@
 //! login shell for its environment once at startup.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -101,21 +102,41 @@ pub fn capture_login_shell(shell: &Path, timeout: Duration) -> Option<Env> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // Read while the shell runs: a pipe holds 64 KB at most, and as little as 8 KB on a machine
+    // with many of them open, and a shell with more than that to say waits for a reader.
+    let stdout = child.stdout.take()?;
+    let (sender, output) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(read_to_marker(stdout)).ok());
     let started = Instant::now();
+    let output = output.recv_timeout(timeout).ok();
+    // With its output read the shell only has to leave. One still here at the timeout is killed.
+    while output.is_some() && started.elapsed() < timeout && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.kill().ok();
+    child.wait().ok();
+    parse_env_output(&String::from_utf8_lossy(&output?))
+}
+
+/// What a shell prints up to the end marker, or all of it without one. It doesn't wait for the
+/// pipe to close, which something a profile left running can keep open.
+fn read_to_marker(mut from: impl Read) -> Vec<u8> {
+    let marker = MARKER_END.as_bytes();
+    let mut output = Vec::new();
+    let mut chunk = [0; 8192];
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() > timeout => {
-                child.kill().ok();
-                child.wait().ok();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => return None,
+        let read = match from.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        output.extend_from_slice(&chunk[..read]);
+        // The marker may have come in two reads.
+        let unseen = output.len().saturating_sub(read + marker.len());
+        if output[unseen..].windows(marker.len()).any(|w| w == marker) {
+            break;
         }
     }
-    let output = child.wait_with_output().ok()?;
-    parse_env_output(&String::from_utf8_lossy(&output.stdout))
+    output
 }
 
 fn parse_env_output(output: &str) -> Option<Env> {
@@ -208,6 +229,35 @@ mod tests {
         let env = capture_login_shell(Path::new("/bin/sh"), Duration::from_secs(5))
             .expect("sh should report its environment");
         assert!(env.get("PATH").is_some());
+    }
+
+    #[test]
+    fn an_environment_bigger_than_a_pipe_is_read_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("big-shell");
+        let script = format!(
+            "#!/bin/sh\nprintf '{MARKER_START}BIG='\nhead -c 300000 /dev/zero | tr '\\0' x\n\
+             printf '\\0{MARKER_END}'\n"
+        );
+        std::fs::write(&shell, script).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let env = capture_login_shell(&shell, Duration::from_secs(5)).unwrap();
+        assert_eq!(env.get("BIG").map(str::len), Some(300_000));
+    }
+
+    #[test]
+    fn what_a_profile_leaves_running_isnt_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("busy-shell");
+        let script = format!("#!/bin/sh\nsleep 10 &\nprintf '{MARKER_START}A=b\\0{MARKER_END}'\n");
+        std::fs::write(&shell, script).unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = Instant::now();
+        let env = capture_login_shell(&shell, Duration::from_secs(5)).unwrap();
+        assert_eq!(env.get("A"), Some("b"));
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

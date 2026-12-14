@@ -410,7 +410,9 @@ Still open from M11:
 
 - **Long suggestions score low.** A score is the probability of the whole text, so several lines
   rarely clear the default 50% and are cut back to those that do; a lower minimum shows more.
-- **Suggestions wait while a completion list is open**, as Tab picks from the list then.
+- **Suggestions wait while a completion list is open**, as Tab picks from the list then. One is
+  asked for as soon as the list goes: on taking a completion, on Escape, or on typing past the
+  word it was for.
 - **llama.cpp on Linux is untried**; only the release's layout was checked.
 
 | # | Item | Finished when |
@@ -421,6 +423,7 @@ Still open from M11:
 | 11.4 | Settings: on or off, which model, and how sure a suggestion must be to show | Each setting takes effect at once |
 | 11.5 | Several lines, on a blank line or after a block's opener, in rows made for them; taken a word or a line at a time | A loop's body and closer are offered after its `{`, and Cmd+Right / Option+Right take a line / a word |
 | 11.6 | The model shown related pieces of the other open files | A function from another open file is called with its real parameters |
+| 11.7 | Suggestions where only closers follow the cursor, like the `)` typing `(` brings, in their place | After `types.maybe(`, with its `)` after the cursor, `types.string),` is offered and Tab leaves `types.maybe(types.string),` |
 
 ## M12: A terminal, and coding agents in it
 

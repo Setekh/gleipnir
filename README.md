@@ -243,7 +243,9 @@ make or tweak one by writing the file and switch to it in `settings.json`:
 
 Grey suggestions appear after the cursor as you type, with how likely each is; Tab takes one,
 Option+Right (Ctrl+Right on Linux) takes its next word, and Cmd+Right (End) its next line. On a
-blank line, or after one that opens a block, a suggestion can run to several lines. They come
+blank line, or after one that opens a block, a suggestion can run to several lines. Where only
+closers follow the cursor, like the `)` that typing `(` brings, a suggestion takes their place.
+They come
 from the file itself, and from a small code model (Qwen2.5-Coder, 531 MB) that Gleipnir runs on
 your machine with llama.cpp, downloaded the first time it's needed, shown related pieces of your
 other open files too. Nothing is sent anywhere. Settings → Editor turns them off, picks the model,

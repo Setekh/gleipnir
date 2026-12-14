@@ -184,6 +184,62 @@ fn typing_a_word_shows_matching_completions_and_enter_inserts_one(cx: &mut TestA
     assert!(labels(&editor, cx).is_empty());
 }
 
+/// Offers the same text wherever it's asked.
+struct Suggests(&'static str);
+
+impl crate::InlineSuggester for Suggests {
+    fn suggest(
+        &self,
+        _: &Entity<BufferModel>,
+        offset: usize,
+        _: usize,
+        _: &mut App,
+    ) -> Task<Option<crate::InlineSuggestion>> {
+        Task::ready(Some(crate::InlineSuggestion {
+            offset,
+            text: self.0.to_string(),
+            score: Some(0.9),
+            source: "test".into(),
+        }))
+    }
+}
+
+#[gpui::test]
+fn a_suggestion_is_asked_for_once_the_list_is_out_of_the_way(cx: &mut TestAppContext) {
+    let (editor, cx) = with_fake("let x = ", items(), cx);
+    editor.update(cx, |e, _| e.set_suggester(Rc::new(Suggests(" + 1"))));
+    let suggested = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        editor.read_with(cx, |e, _| e.suggestion().map(|s| s.text.clone()))
+    };
+    // While the list's open, Tab is its, and nothing's suggested.
+    cx.simulate_input("are");
+    assert_eq!(labels(&editor, cx), ["area", "arena"]);
+    assert_eq!(suggested(cx), None);
+    // Taking a completion asks.
+    cx.simulate_keystrokes("enter");
+    assert_eq!(suggested(cx).as_deref(), Some(" + 1"));
+    assert_eq!(text_of(&editor, cx), "let x = area");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(suggested(cx), None);
+    // So does turning the list down,
+    cx.simulate_input(" ar");
+    assert_eq!(labels(&editor, cx).len(), 3);
+    assert_eq!(suggested(cx), None);
+    cx.simulate_keystrokes("escape");
+    assert!(labels(&editor, cx).is_empty());
+    assert_eq!(suggested(cx).as_deref(), Some(" + 1"));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(suggested(cx), None);
+    // and typing on past the word it was for.
+    cx.simulate_input("e");
+    assert!(!labels(&editor, cx).is_empty());
+    cx.simulate_input(";");
+    assert!(labels(&editor, cx).is_empty());
+    assert_eq!(suggested(cx).as_deref(), Some(" + 1"));
+    assert_eq!(text_of(&editor, cx), "let x = area are;");
+}
+
 #[gpui::test]
 fn the_arrow_keys_choose_and_escape_only_closes_the_menu(cx: &mut TestAppContext) {
     let (editor, cx) = with_fake("x", items(), cx);
