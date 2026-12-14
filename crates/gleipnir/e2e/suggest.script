@@ -2,7 +2,7 @@
 # among fields ending with commas is offered its comma, at 100%, and Tab takes it. Then a field's
 # type is offered as the others have it, and Option+Right takes a word of it at a time.
 wait-idle
-write-file {dir}/store.ts export const Data = types.model({\n  name: types.maybe(types.string),\n  address: types.maybe(Address),\n  address2: types.maybe(Address\n  city: types.maybe(types.string),\n  zip: types.maybe(ty\n})\n
+write-file {dir}/store.ts export const Data = types.model({\n  name: types.maybe(types.string),\n  address: types.maybe(Address),\n  address2: types.maybe(Address\n  city: types.maybe(types.string),\n  zip: types.maybe(ty\n})\nconst next = types.maybe\n
 open {dir}/store.ts
 cursor 4:200
 type )
@@ -18,3 +18,10 @@ wait-match /editor/text zip: types.maybe(types\n
 wait-match /editor/suggestion .string), (100%, this file)
 key tab
 wait-match /editor/text zip: types.maybe(types.string),\n
+# Typing an opener brings its closer, and a suggestion takes that closer's place.
+cursor 8:200
+type (
+wait-match /editor/text const next = types.maybe()\n
+wait-match /editor/suggestion types.string), (60%, this file)
+key tab
+wait-match /editor/text const next = types.maybe(types.string),\n

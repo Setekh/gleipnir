@@ -594,7 +594,14 @@ something changes, never holds the index lock a commit or rebase is about to nee
 The editor asks its suggester after each character typed or deleted at the end of a line, blank
 or not, shows the answer in grey after the cursor with its score, takes it with Tab as one undo
 step, or its next word or line, leaving the rest showing, and drops it when the cursor moves;
-typing what it says keeps the rest. A suggestion of several lines gets rows of its own under its
+typing what it says keeps the rest. It asks too where only closers follow the cursor on a line
+with something before it: `)`, `]`, `}`, a quote, `;` or `,`, as typing `(` leaves a `)`. The
+suggesters are then given the file without those, so they write the rest of the line as if at its
+end, and the suggestion takes the closers' place: they aren't drawn while it shows, and go with
+the last part of it taken, so what it says is all that's left of the line, whether or not it
+closes what they closed. While a completion list is open nothing's suggested, as Tab is the list's; once
+it goes, by taking a completion, by Escape, or by typing past its word, the suggester is asked.
+A suggestion of several lines gets rows of its own under its
 line: the layout maps lines to rows (`Rows` in `element.rs`) rather than assuming one each, so
 clicks, the gutter and scrolling all account for them. Two suggesters stand behind it. The file's own
 looks for the end of what's been typed elsewhere in the file and offers what most often follows it
@@ -606,7 +613,10 @@ write more lines: statements as deep as the blank line, or a block's body and it
 the first line that leaves them, and then to the lines it's at least the minimum score sure of all
 together. It's also shown, through llama.cpp's `input_extra`, the piece of each recently used open
 file that shares the most names with the code around the cursor (`related.rs`, 6 KB at most), so a
-function defined in another file is called with its real arguments. A score is the probability of
+function defined in another file is called with its real arguments. Either suggester's answer that opens a block after a condition begun with a parenthesis,
+as on a line starting `if (`, has that parenthesis closed before the `{` where it left it open
+(`balance.rs`): the file's is copied from lines that may have had none, and a small model
+miscounts. A score is the probability of
 that exact text, the product of the odds the model gave each token. The file's answer shows at once when it's sure; otherwise the
 likelier of the two does.
 
@@ -681,7 +691,10 @@ remembered until they change; a project's are run in the background as it opens,
 doesn't wait. Changing any of these files re-indents the open files.
 
 Typing indents as IntelliJ's smart indent does (`text/src/ops.rs`). Enter keeps the line's
-indentation, a level deeper after an opening bracket; on a blank line, which has none, it's the
+indentation, a level deeper after an opening bracket, and where that bracket ends its line
+with nothing closing it, puts its closer on the line after, as IntelliJ does: nothing closes it
+if no closer of its own follows, or only one indented less than its line, which is some outer
+bracket's (`unclosed`, which skips strings, characters and line comments). On a blank line, which has none, it's the
 indentation the code calls for: the last line with something on it, a level deeper if that ends
 with an opening bracket, a level shallower for a line starting with a closing one. Tab with the
 cursor in a line's indentation, short of that, goes straight there (moving any code on the line

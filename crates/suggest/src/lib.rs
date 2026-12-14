@@ -1,6 +1,7 @@
 //! Inline suggestions, as Copilot shows them, without anything leaving the machine: from the
 //! file itself first, and from a small code model run locally by llama.cpp where there is one.
 
+pub mod balance;
 pub mod llama;
 pub mod related;
 pub mod rules;
@@ -11,6 +12,19 @@ use gleipnir_workspace::Workspace;
 use gpui::{App, Context, Entity, Task, WeakEntity, Window};
 use std::rc::Rc;
 
+/// The file's text as a suggestion at `offset` is written for: without the `replaces` bytes after
+/// it, the closers the suggestion takes the place of.
+fn without(snapshot: &gleipnir_text::Snapshot, offset: usize, replaces: usize) -> String {
+    let mut text = snapshot.slice(0..offset);
+    text.push_str(&snapshot.slice(offset + replaces..snapshot.len()));
+    text
+}
+
+/// The cursor's line up to it.
+fn typed_on_line(text: &str, offset: usize) -> &str {
+    &text[text[..offset].rfind('\n').map_or(0, |i| i + 1)..offset]
+}
+
 /// Suggests from the file itself.
 pub struct FileSuggester;
 
@@ -19,6 +33,7 @@ impl InlineSuggester for FileSuggester {
         &self,
         buffer: &Entity<BufferModel>,
         offset: usize,
+        replaces: usize,
         cx: &mut App,
     ) -> Task<Option<InlineSuggestion>> {
         let settings = gleipnir_core::settings(cx).editor.clone();
@@ -28,11 +43,11 @@ impl InlineSuggester for FileSuggester {
         let snapshot = buffer.read(cx).buffer().snapshot();
         let min_score = settings.suggestion_min_score;
         cx.background_executor().spawn(async move {
-            let text = snapshot.slice(0..snapshot.len());
+            let text = without(&snapshot, offset, replaces);
             let (suggestion, score) = rules::suggest(&text, offset)?;
             (score >= min_score).then(|| InlineSuggestion {
                 offset,
-                text: suggestion,
+                text: balance::close_condition(typed_on_line(&text, offset), suggestion),
                 score: Some(score),
                 source: "this file".into(),
             })
@@ -93,6 +108,7 @@ impl InlineSuggester for ModelSuggester {
         &self,
         buffer: &Entity<BufferModel>,
         offset: usize,
+        replaces: usize,
         cx: &mut App,
     ) -> Task<Option<InlineSuggestion>> {
         let settings = gleipnir_core::settings(cx).clone();
@@ -112,7 +128,7 @@ impl InlineSuggester for ModelSuggester {
         cx.background_executor().spawn(async move {
             // Dropped, as the next key replaces it, before it asks.
             executor.timer(MODEL_PAUSE).await;
-            let text = snapshot.slice(0..snapshot.len());
+            let text = without(&snapshot, offset, replaces);
             let others: Vec<related::OtherFile> = others
                 .into_iter()
                 .map(|(name, other)| related::OtherFile {
@@ -130,7 +146,7 @@ impl InlineSuggester for ModelSuggester {
             };
             (score >= min_score).then(|| InlineSuggestion {
                 offset,
-                text: line,
+                text: balance::close_condition(typed_on_line(&text, offset), line),
                 score: Some(score),
                 source: model.name.into(),
             })
@@ -149,10 +165,11 @@ impl InlineSuggester for Suggesters {
         &self,
         buffer: &Entity<BufferModel>,
         offset: usize,
+        replaces: usize,
         cx: &mut App,
     ) -> Task<Option<InlineSuggestion>> {
-        let from_file = self.file.suggest(buffer, offset, cx);
-        let from_model = self.model.suggest(buffer, offset, cx);
+        let from_file = self.file.suggest(buffer, offset, replaces, cx);
+        let from_model = self.model.suggest(buffer, offset, replaces, cx);
         cx.background_executor().spawn(async move {
             let file = from_file.await;
             if file

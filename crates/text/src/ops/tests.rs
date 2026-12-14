@@ -166,7 +166,58 @@ fn newline_keeps_indentation() {
 
 #[test]
 fn newline_after_an_opener_adds_a_level() {
-    assert_eq!(run("if x {|", |cx| drop(cx.newline())), "if x {\n    |");
+    assert_eq!(
+        run("if x {|\n}", |cx| drop(cx.newline())),
+        "if x {\n    |\n}"
+    );
+    // Not at the end of the line: what follows goes down with the cursor, as it is.
+    assert_eq!(run("f(|a, b", |cx| drop(cx.newline())), "f(\n    |a, b");
+}
+
+#[test]
+fn newline_after_an_opener_nothing_closes_adds_its_closer() {
+    assert_eq!(run("if x {|", |cx| drop(cx.newline())), "if x {\n    |\n}");
+    assert_eq!(
+        run("  total = sum(|  ", |cx| drop(cx.newline())),
+        "  total = sum(\n      |\n  )"
+    );
+    // The closer further down is the block's around it, being indented less.
+    assert_eq!(
+        run("fn a() {\n    if x {|\n    y();\n}", |cx| drop(
+            cx.newline()
+        )),
+        "fn a() {\n    if x {\n        |\n    }\n    y();\n}"
+    );
+    // One at its own indentation is its own, whatever opens and closes in between.
+    assert_eq!(
+        run(
+            "fn a() {\n    if x {|\n        for y { z() }\n    }\n}",
+            |cx| drop(cx.newline())
+        ),
+        "fn a() {\n    if x {\n        |\n        for y { z() }\n    }\n}"
+    );
+    // A closer in a string, a character or a comment closes nothing.
+    assert_eq!(
+        run("if x {|\nlet s = \"}\";\nlet c = '}';", |cx| drop(
+            cx.newline()
+        )),
+        "if x {\n    |\n}\nlet s = \"}\";\nlet c = '}';"
+    );
+    let rust = EditConfig {
+        line_comment: Some("//".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        run_with(&rust, "if x {|\n// }", |cx| drop(cx.newline())),
+        "if x {\n    |\n}\n// }"
+    );
+    // A lifetime's apostrophe opens nothing, so the closer after it still counts.
+    assert_eq!(
+        run_with(&rust, "fn f() {|\n    g(&'a x, '}');\n}", |cx| drop(
+            cx.newline()
+        )),
+        "fn f() {\n    |\n    g(&'a x, '}');\n}"
+    );
 }
 
 #[test]

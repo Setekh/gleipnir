@@ -342,8 +342,10 @@ impl EditContext<'_> {
         indent
     }
 
-    /// Splits the line, keeping indentation and adding a level after an opening bracket. On a
-    /// blank line, which has none to keep, it's the indentation the code around calls for.
+    /// Splits the line, keeping indentation and adding a level after an opening bracket, with
+    /// its closer on a line of its own after that where it's at the end of its line and nothing
+    /// closes it yet. On a blank line, which has no indentation to keep, it's what the code
+    /// around calls for.
     pub fn newline(&mut self) -> Vec<AppliedEdit> {
         let unit = self.config.indent_unit();
         let plans = self
@@ -383,11 +385,23 @@ impl EditContext<'_> {
                         .then(|| self.config.closer_for(b))
                         .flatten()
                 });
+                let line_end = line_start + self.buffer.line_len(point.line);
+                let ends_line = selection.is_empty()
+                    && self.buffer.slice(range.end..line_end).trim().is_empty();
                 match opens {
                     Some(close) if after == Some(close) => {
                         let first = format!("\n{indent}{unit}");
                         let head = first.len();
                         Plan::replace(replaced, format!("{first}\n{indent}"), head)
+                    }
+                    Some(close) if ends_line && self.unclosed(range.start, close) => {
+                        let first = format!("\n{indent}{unit}");
+                        let head = first.len();
+                        Plan::replace(
+                            replaced.start..line_end,
+                            format!("{first}\n{indent}{close}"),
+                            head,
+                        )
                     }
                     Some(_) => Plan::insert(replaced, format!("\n{indent}{unit}")),
                     None => Plan::insert(replaced, format!("\n{indent}")),
@@ -395,6 +409,75 @@ impl EditContext<'_> {
             })
             .collect();
         self.apply_plans(plans, UndoGrouping::Distinct)
+    }
+
+    /// Whether the bracket just before `at`, which `close` would close, has nothing closing it:
+    /// no closer of its own after it, or only one indented less than its line, which closes
+    /// something around it. Brackets in strings, characters and line comments don't count. A
+    /// block longer than [`FAR`] lines is taken to be closed.
+    fn unclosed(&self, at: usize, close: char) -> bool {
+        /// How many lines on to look for the closer.
+        const FAR: usize = 5000;
+        let Some(open) = self.buffer.char_before(at) else {
+            return false;
+        };
+        if open == close {
+            return false;
+        }
+        let point = self.buffer.offset_to_point(at);
+        let base = self.indent_width(&self.buffer.leading_whitespace(point.line));
+        let comment = self.config.line_comment.as_deref();
+        let last = self.buffer.line_count().min(point.line + FAR);
+        let mut depth = 0usize;
+        for index in point.line..last {
+            let line = self.buffer.line(index);
+            let text = if index == point.line {
+                &line[point.col.min(line.len())..]
+            } else {
+                line.as_str()
+            };
+            let mut quote = None;
+            let mut i = 0;
+            while let Some(c) = text[i..].chars().next() {
+                let rest = &text[i + c.len_utf8()..];
+                i += c.len_utf8();
+                if let Some(q) = quote {
+                    if c == '\\' {
+                        i += rest.chars().next().map_or(0, char::len_utf8);
+                    } else if c == q {
+                        quote = None;
+                    }
+                    continue;
+                }
+                if comment.is_some_and(|mark| text[i - c.len_utf8()..].starts_with(mark)) {
+                    break;
+                }
+                match c {
+                    '"' | '`' => quote = Some(c),
+                    '\'' => {
+                        // A character, like '{', rather than an apostrophe or a lifetime.
+                        let len = if rest.starts_with('\\') {
+                            2
+                        } else {
+                            rest.chars().next().map_or(0, char::len_utf8)
+                        };
+                        if len > 0 && rest.get(len..).is_some_and(|r| r.starts_with('\'')) {
+                            i += len + 1;
+                        }
+                    }
+                    c if c == open => depth += 1,
+                    c if c == close => {
+                        if depth == 0 {
+                            let indent = self.indent_width(&self.buffer.leading_whitespace(index));
+                            return indent < base;
+                        }
+                        depth -= 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        last == self.buffer.line_count()
     }
 
     pub fn backspace(&mut self) -> Vec<AppliedEdit> {

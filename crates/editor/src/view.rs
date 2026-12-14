@@ -1128,7 +1128,13 @@ impl Render for EditorView {
                 this.accept_suggestion_part(crate::suggestion::SuggestionPart::Line, cx);
             }))
             .on_action(cx.listener(|this, _: &DismissPopups, _, cx| {
+                // A completion list turned down leaves room for a suggestion, which it kept
+                // from being asked for.
+                let had_list = this.semantics.completion.is_some();
                 this.close_popups(cx);
+                if had_list {
+                    this.request_suggestion(cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ShowHover, _, cx| {
                 let head = this.selections.primary().head;

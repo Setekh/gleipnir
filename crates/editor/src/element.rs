@@ -515,6 +515,7 @@ impl Element for EditorElement {
             } else {
                 Default::default()
             };
+            let replaced_by_suggestion = view.suggestion_replaces();
             let mut lines = Vec::with_capacity(visible.len());
             let mut gutter_numbers = Vec::with_capacity(visible.len());
             let mut gutter_labels = Vec::new();
@@ -554,6 +555,14 @@ impl Element for EditorElement {
                 );
                 if !line_inlays.is_empty() {
                     runs = color_inserted(runs, &tabs.inserted(), theme.inline_value);
+                }
+                // What a suggestion takes the place of isn't drawn under it.
+                if let Some(replaced) = &replaced_by_suggestion
+                    && (line_start..=line_start + text.len()).contains(&replaced.start)
+                {
+                    let hidden = tabs.to_display(replaced.start - line_start)
+                        ..tabs.to_display((replaced.end - line_start).min(text.len()));
+                    runs = color_inserted(runs, &[hidden], gpui::transparent_black());
                 }
                 let shaped = window.text_system().shape_line(
                     SharedString::from(display),

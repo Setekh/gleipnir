@@ -14,6 +14,7 @@ impl InlineSuggester for Offers {
         &self,
         _: &Entity<BufferModel>,
         offset: usize,
+        _: usize,
         _: &mut App,
     ) -> Task<Option<InlineSuggestion>> {
         Task::ready(Some(InlineSuggestion {
@@ -146,6 +147,91 @@ fn a_suggestion_of_several_lines_makes_room_and_is_taken_a_line_at_a_time(cx: &m
     assert_eq!((gap(0, cx), gap(1, cx)), (1., 2.));
     cx.simulate_keystrokes("escape");
     assert_eq!(gap(1, cx), 1., "the rows go with it");
+}
+
+/// What's hidden under the suggestion showing: the text it takes the place of.
+fn hidden(editor: &Entity<EditorView>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.run_until_parked();
+    editor.read_with(cx, |e, cx| {
+        e.suggestion_replaces()
+            .map(|range| e.buffer.read(cx).buffer().slice(range))
+    })
+}
+
+#[gpui::test]
+fn a_suggestion_takes_the_place_of_the_closers_after_the_cursor(cx: &mut TestAppContext) {
+    let (editor, cx) = with_suggester("total = sum", "a, b) + 1", cx);
+    // The opener brings its closer, which the cursor's before.
+    cx.simulate_input("(");
+    assert_eq!(text_of(&editor, cx), "total = sum()");
+    assert_eq!(shown(&editor, cx).as_deref(), Some("a, b) + 1"));
+    assert_eq!(hidden(&editor, cx).as_deref(), Some(")"));
+    // Typing what it says keeps the rest, and the closer hidden.
+    cx.simulate_input("a");
+    assert_eq!(shown(&editor, cx).as_deref(), Some(", b) + 1"));
+    assert_eq!(hidden(&editor, cx).as_deref(), Some(")"));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(text_of(&editor, cx), "total = sum(a, b) + 1");
+    assert_eq!(shown(&editor, cx), None);
+    cx.simulate_keystrokes(Keys::UNDO);
+    assert_eq!(text_of(&editor, cx), "total = sum(a)");
+}
+
+#[gpui::test]
+fn what_it_says_is_all_thats_left_of_the_line_closers_or_not(cx: &mut TestAppContext) {
+    // The closer goes even where the suggestion hasn't one of its own.
+    let (editor, cx) = with_suggester("if sum", "a, b) {", cx);
+    cx.simulate_input("(");
+    assert_eq!(shown(&editor, cx).as_deref(), Some("a, b) {"));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(text_of(&editor, cx), "if sum(a, b) {");
+    let (editor, cx) = with_suggester("total = sum", "a, b", cx);
+    cx.simulate_input("(");
+    assert_eq!(shown(&editor, cx).as_deref(), Some("a, b"));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(text_of(&editor, cx), "total = sum(a, b");
+
+    // A suggestion that's only what's there already is none.
+    let (editor, cx) = with_suggester("total = sum", ")", cx);
+    cx.simulate_input("(");
+    assert_eq!(shown(&editor, cx), None);
+    assert_eq!(text_of(&editor, cx), "total = sum()");
+}
+
+#[gpui::test]
+fn the_closers_go_with_the_last_part_taken(cx: &mut TestAppContext) {
+    let (editor, cx) = with_suggester("total = sum", "a, b)", cx);
+    cx.simulate_input("(");
+    cx.simulate_keystrokes(NEXT_WORD);
+    assert_eq!(text_of(&editor, cx), "total = sum(a)");
+    assert_eq!(shown(&editor, cx).as_deref(), Some(", b)"));
+    assert_eq!(hidden(&editor, cx).as_deref(), Some(")"));
+    cx.simulate_keystrokes(NEXT_LINE);
+    assert_eq!(text_of(&editor, cx), "total = sum(a, b)");
+    assert_eq!(shown(&editor, cx), None);
+}
+
+#[gpui::test]
+fn nothing_is_suggested_before_other_text_or_at_the_start_of_a_closers_line(
+    cx: &mut TestAppContext,
+) {
+    let (editor, cx) = with_suggester("call(one, two)", "x", cx);
+    cx.simulate_keystrokes("left");
+    // Before the closer: suggested. Before `two)`: not.
+    cx.simulate_input("o");
+    assert_eq!(shown(&editor, cx).as_deref(), Some("x"));
+    for _ in 0..4 {
+        cx.simulate_keystrokes("left");
+    }
+    cx.simulate_input("o");
+    assert_eq!(shown(&editor, cx), None);
+
+    // Deleting asks too, but not where the closer has its line to itself.
+    let (editor, cx) = with_suggester("call(\n )", "x", cx);
+    cx.simulate_keystrokes("left");
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(text_of(&editor, cx), "call(\n)");
+    assert_eq!(shown(&editor, cx), None);
 }
 
 #[test]

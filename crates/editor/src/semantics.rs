@@ -246,9 +246,14 @@ impl EditorView {
         had
     }
 
-    /// Called after a character is typed, to start or update completion and signature help.
+    /// Called after a character is typed, to start or update completion and signature help, and
+    /// then the suggestion, which a completion list still open would keep from being asked for.
     pub(crate) fn after_typing(&mut self, typed: char, cx: &mut Context<Self>) {
+        self.typed_for_semantics(typed, cx);
         self.typed_for_suggestion(typed, cx);
+    }
+
+    fn typed_for_semantics(&mut self, typed: char, cx: &mut Context<Self>) {
         let Some(provider) = self.semantics.provider.clone() else {
             return;
         };
@@ -277,11 +282,11 @@ impl EditorView {
 
     /// Called after deleting, which narrows or ends a completion.
     pub(crate) fn after_deleting(&mut self, cx: &mut Context<Self>) {
-        self.request_suggestion(cx);
         if self.semantics.completion.is_some() {
             self.update_completions(cx);
         }
         self.check_signature(cx);
+        self.request_suggestion(cx);
     }
 
     /// Parameter Info closes once the cursor leaves the call: before where it opened, onto
@@ -502,6 +507,8 @@ impl EditorView {
         if selection.start < item.new_text.len() && item.new_text[..selection.start].contains('(') {
             self.request_signature(cx);
         }
+        // And what could come after it, now the list's out of the way.
+        self.request_suggestion(cx);
     }
 
     pub(crate) fn request_signature(&mut self, cx: &mut Context<Self>) {
